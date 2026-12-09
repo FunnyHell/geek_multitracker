@@ -104,6 +104,7 @@ compose.desktop {
 tasks.register("installDesktop") {
     group = "distribution"
     dependsOn("createDistributable")
+    notCompatibleWithConfigurationCache("одноразовое действие установки на этом ПК")
     val windows = System.getProperty("os.name").startsWith("Windows")
     val home = System.getProperty("user.home")
     val local = System.getenv("LOCALAPPDATA") ?: "$home/.local/share"
