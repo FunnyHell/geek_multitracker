@@ -45,7 +45,7 @@ fun OverviewScreen(vm: AppViewModel, width: WidthClass, onOpenSettings: () -> Un
     val dashboard by vm.dashboard.collectAsState()
     val d = dashboard
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        PeriodBar(vm)
+        PeriodBar(vm, onOpenSettings = onOpenSettings.takeIf { width == WidthClass.COMPACT })
         if (d == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Column

@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.Settings
 import android.Manifest
 import android.app.AppOpsManager
 import android.content.ClipData
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
         when (uri.host) {
             "oauth" -> platform.onOAuthRedirect(uri)
             "pair" -> lifecycleScope.launch { platform.pairWith(uri.toString()) }
-            "relay" -> lifecycleScope.launch(Dispatchers.IO) { app.graph.settings[app.yearbook.Settings.RELAY_URI] = uri.toString() }
+            "relay" -> lifecycleScope.launch(Dispatchers.IO) { app.graph.settings[Settings.RELAY_URI] = uri.toString() }
         }
     }
 }

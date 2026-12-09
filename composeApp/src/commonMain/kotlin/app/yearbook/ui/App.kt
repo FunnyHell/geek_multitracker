@@ -17,6 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
@@ -89,7 +94,11 @@ fun YearbookApp(vm: AppViewModel) {
                 }
             },
         ) {
-            Surface(color = MaterialTheme.colorScheme.background) {
+            // Edge-to-edge на Android: контент не должен заходить под статус-бар и вырез камеры.
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            ) {
                 when (destination) {
                     Destination.OVERVIEW -> OverviewScreen(vm, width, onOpenSettings = { destination = Destination.SETTINGS })
                     Destination.GAMES -> GamesScreen(vm)
@@ -106,7 +115,7 @@ fun YearbookApp(vm: AppViewModel) {
 
 /** Переключатель периода: год/месяц и стрелки. Общий для всех аналитических экранов. */
 @Composable
-fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier) {
+fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (() -> Unit)? = null) {
     val choice by vm.period.collectAsState()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { vm.setPeriod(choice.previous()) }) { Icon(AppIcons.Back, "Предыдущий период") }
@@ -115,6 +124,8 @@ fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(6.dp))
         FilterChip(selected = choice is PeriodChoice.Month, onClick = vm::monthMode, label = { Text("Месяц") })
         IconButton(onClick = { vm.setPeriod(choice.next()) }) { Icon(AppIcons.Next, "Следующий период") }
+        // На телефоне «Настройки» не помещаются в нижнюю панель — вход с экрана «Обзор».
+        if (onOpenSettings != null) IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, "Настройки") }
     }
 }
 
