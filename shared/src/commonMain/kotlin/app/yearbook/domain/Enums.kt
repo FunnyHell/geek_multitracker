@@ -50,4 +50,4 @@ enum class MediaKind { ANIME, MANGA }
 enum class MalListStatus { WATCHING, READING, COMPLETED, ON_HOLD, DROPPED, PLAN_TO_WATCH, PLAN_TO_READ }
 
 /** Категории верхнего уровня для распределения времени. */
-enum class ActivityCategory { GAMES, MUSIC, ANIME, MANGA, BOOKS, STUDY, WORKOUT, PROJECTS, APPS, OTHER }
+enum class ActivityCategory { GAMES, MUSIC, ANIME, MANGA, BOOKS, STUDY, WORKOUT, PROJECTS, MOVIES, VIDEO, APPS, OTHER }

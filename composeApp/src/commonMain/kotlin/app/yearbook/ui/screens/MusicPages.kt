@@ -193,9 +193,7 @@ private fun LyricsCard(vm: AppViewModel, key: String, lyrics: Lyrics?, loaded: B
                         }
                     }, label = { Text("Перевод") })
                     TextButton(onClick = {
-                        vm.platform.openUrl("https://translate.google.com/?sl=auto&tl=ru&op=translate&text=" + text.take(4500).encodeToByteArray().joinToString("") { b ->
-                            val c = b.toInt().toChar(); if (c.isLetterOrDigit() && b >= 0) c.toString() else "%" + (b.toInt() and 0xFF).toString(16).padStart(2, '0')
-                        })
+                        vm.platform.openUrl("https://translate.google.com/?sl=auto&tl=ru&op=translate&text=" + Fmt.urlEncode(text.take(1800)))
                     }) { Text("В переводчике ↗") }
                 }
                 error?.let { StatusMessage("Ошибка: $it") }

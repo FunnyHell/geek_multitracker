@@ -125,12 +125,13 @@ fun MediaScreen(vm: AppViewModel, width: WidthClass) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         SecondaryTabRow(selectedTabIndex = tab) {
-            listOf("Музыка", "Аниме", "Манга").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            listOf("Музыка", "Аниме", "Манга", "Кино").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
         when (tab) {
             0 -> MusicScreen(vm, width)
             1 -> MalScreen(vm, width, MediaKind.ANIME)
-            else -> MalScreen(vm, width, MediaKind.MANGA)
+            2 -> MalScreen(vm, width, MediaKind.MANGA)
+            else -> MoviesScreen(vm, width)
         }
     }
 }

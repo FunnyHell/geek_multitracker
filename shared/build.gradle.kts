@@ -89,24 +89,33 @@ val generateBuiltInKeys by tasks.registering {
     val spotify = builtInKey("yearbook.spotify.clientId", "YEARBOOK_SPOTIFY_CLIENT_ID")
     val mal = builtInKey("yearbook.mal.clientId", "YEARBOOK_MAL_CLIENT_ID")
     val igdb = builtInKey("yearbook.igdb.clientId", "YEARBOOK_IGDB_CLIENT_ID")
+    val tmdb = builtInKey("yearbook.tmdb.apiKey", "YEARBOOK_TMDB_API_KEY")
+    val rawg = builtInKey("yearbook.rawg.apiKey", "YEARBOOK_RAWG_API_KEY")
+    inputs.property("tmdb", tmdb)
+    inputs.property("rawg", rawg)
     inputs.property("spotify", spotify)
     inputs.property("mal", mal)
     inputs.property("igdb", igdb)
     val out = builtInKeysDir
     outputs.dir(out)
     doLast {
-        fun lit(v: String) = if (v.isBlank()) "null" else "\"" + v.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "\""
+        fun lit(v: String) = if (v.isBlank()) "null" else "\"" + v.filter { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' } + "\""
         val file = out.get().asFile.resolve("app/yearbook/BuiltInKeys.kt")
         file.parentFile.mkdirs()
         file.writeText(
             """
             |package app.yearbook
             |
-            |/** Сгенерировано из local.properties / окружения. Публичные Client ID (PKCE), не секреты. */
+            |/**
+            | * Сгенерировано из local.properties / окружения. Client ID (PKCE) публичны; ключи TMDB/RAWG вшиваются
+            | * сознательно — приложение для узкого круга, у бесплатных ключей щедрые лимиты. Позже их заменит сервер (KeyProvider).
+            | */
             |object BuiltInKeys {
             |    val spotifyClientId: String? = ${lit(spotify.get())}
             |    val malClientId: String? = ${lit(mal.get())}
             |    val igdbClientId: String? = ${lit(igdb.get())}
+            |    val tmdbApiKey: String? = ${lit(tmdb.get())}
+            |    val rawgApiKey: String? = ${lit(rawg.get())}
             |}
             |""".trimMargin(),
         )

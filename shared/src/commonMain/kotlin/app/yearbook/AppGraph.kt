@@ -141,12 +141,17 @@ class AppGraph(
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 
     /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
+    /** Ключи внешних API: свой → встроенный → сервер. */
+    val keys by lazy { app.yearbook.keys.KeyProvider(vault) }
+    val tmdb by lazy { app.yearbook.collector.movies.TmdbCatalog(http, metaCache) { keys[app.yearbook.keys.ApiKey.TMDB] } }
+    val watchlist by lazy { app.yearbook.collector.movies.WatchList(sql, writer, clock) }
+
     /** Кэш ответов внешних каталогов (общий для всех страниц). */
     val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }
     val music by lazy { app.yearbook.collector.music.MusicCatalog(http, metaCache) }
 
     val gameCatalog: app.yearbook.collector.metadata.GameCatalog by lazy {
-        app.yearbook.collector.metadata.GameCatalog(http, sql, { vault.load(Settings.SECRET_RAWG)?.decodeToString() }, clock::nowMs)
+        app.yearbook.collector.metadata.GameCatalog(http, sql, { keys[app.yearbook.keys.ApiKey.RAWG] }, clock::nowMs)
     }
 
     /** Каталог MAL: работает с одним Client ID, вход не обязателен. */
@@ -178,7 +183,7 @@ class AppGraph(
             val igdbId = settings[Settings.IGDB_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.igdbClientId
             val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()
             if (igdbId != null && igdbSecret != null) add(IgdbSource(http, igdbId, igdbSecret, clock::nowMs))
-            vault.load(Settings.SECRET_RAWG)?.decodeToString()?.let { add(RawgSource(http, it)) }
+            keys[app.yearbook.keys.ApiKey.RAWG]?.let { add(RawgSource(http, it)) }
         }
         if (sources.isNotEmpty()) add(MetadataCollector(sources, ingest))
     }

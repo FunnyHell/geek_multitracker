@@ -127,6 +127,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         SpotifyCard(vm)
         MalCard(vm)
         MetadataCard(vm, secretField = { k, l -> SecretField(vm, k, l) }, settingField = { k, l -> SettingField(vm, k, l) })
+        TmdbCard(vm, secretField = { k, l -> SecretField(vm, k, l) })
 
         AppsCard(vm)
         if (vm.platform.isDesktop) {

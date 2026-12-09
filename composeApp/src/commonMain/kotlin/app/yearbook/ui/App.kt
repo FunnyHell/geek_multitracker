@@ -63,6 +63,7 @@ enum class Destination(val title: String, val icon: ImageVector) {
     MUSIC("Музыка", AppIcons.Music),
     ANIME("Аниме", AppIcons.Anime),
     MANGA("Манга", AppIcons.Manga),
+    MOVIES("Кино", AppIcons.Movies),
     HABITS("Привычки", AppIcons.Habits),
     WRAPPED("Итоги", AppIcons.Wrapped),
     SETTINGS("Настройки", AppIcons.Settings),
@@ -107,7 +108,7 @@ fun YearbookApp(vm: AppViewModel) {
         val items = if (compact) phone else Destination.entries.filter { it != Destination.MEDIA }
         // Пункт, которого нет в текущей раскладке (окно сузили/расширили), сводим к ближайшему.
         val current = when {
-            compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA) -> Destination.MEDIA
+            compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA, Destination.MOVIES) -> Destination.MEDIA
             !compact && destination == Destination.MEDIA -> Destination.MUSIC
             else -> destination
         }
@@ -152,6 +153,7 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.MUSIC -> MusicScreen(vm, width)
                                 Destination.ANIME -> AnimeScreen(vm, width)
                                 Destination.MANGA -> MangaScreen(vm, width)
+                                Destination.MOVIES -> app.yearbook.ui.screens.MoviesScreen(vm, width)
                                 Destination.HABITS -> HabitsScreen(vm)
                                 Destination.WRAPPED -> WrappedScreen(vm, width)
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })

@@ -114,6 +114,8 @@ object CategoryColors {
         ActivityCategory.STUDY -> Color(0xFF4CC9F0)
         ActivityCategory.WORKOUT -> Color(0xFFFF8C42)
         ActivityCategory.PROJECTS -> Color(0xFF9EE493)
+        ActivityCategory.MOVIES -> Color(0xFFE5484D)
+        ActivityCategory.VIDEO -> Color(0xFFF4A261)
         ActivityCategory.APPS -> Color(0xFF8D99AE)
         ActivityCategory.OTHER -> Color(0xFFB0A8B9)
     }

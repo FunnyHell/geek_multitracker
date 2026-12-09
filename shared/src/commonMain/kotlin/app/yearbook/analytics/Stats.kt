@@ -49,6 +49,10 @@ class PeriodStats(
     val peakDay: Pair<CivilDate, Long>?,
     val peakMonth: Pair<Int, Long>?,
     val soundtracks: List<GameSoundtrack>,
+    val watchedMs: Long = 0,
+    val topWatched: List<Ranked> = emptyList(),
+    val videoMs: Long = 0,
+    val topChannels: List<Ranked> = emptyList(),
 )
 
 object StatsCalculator {
@@ -90,6 +94,9 @@ object StatsCalculator {
             )
         }
         data.plays.forEach { add(ActivityCategory.MUSIC, it.interval) }
+        data.watches.forEach { add(ActivityCategory.MOVIES, it.interval) }
+        // YouTube Music — это музыка, обычный YouTube — отдельная категория.
+        data.videos.forEach { add(if (it.source == "YTM") ActivityCategory.MUSIC else ActivityCategory.VIDEO, it.interval) }
 
         val animeRows = data.mal.filter { it.kind == "ANIME" }
         val mangaRows = data.mal.filter { it.kind == "MANGA" }
@@ -199,6 +206,14 @@ object StatsCalculator {
             peakDay = byDay.maxByOrNull { it.value }?.let { Calendar.fromEpochDay(it.key) to it.value },
             peakMonth = byMonth.mapValues { it.value.values.sum() }.maxByOrNull { it.value }?.toPair(),
             soundtracks = soundtracks(data, gameUnions, topGames.take(5)),
+            watchedMs = totals[ActivityCategory.MOVIES] ?: 0L,
+            topWatched = data.watches.groupBy { it.itemId }.map { (id, r) ->
+                Ranked(id, r.first().title, r.first().posterUrl, r.sumOf { it.interval.length }, r.sumOf { it.episodes }.coerceAtLeast(r.size))
+            }.sortedByDescending { it.valueMs }.take(TOP * 5),
+            videoMs = totals[ActivityCategory.VIDEO] ?: 0L,
+            topChannels = data.videos.filter { it.source != "YTM" }.groupBy { it.channel ?: it.title }.map { (ch, r) ->
+                Ranked(ch, ch, null, r.sumOf { it.interval.length }, r.size)
+            }.sortedByDescending { it.valueMs }.take(TOP * 3),
         )
     }
 

@@ -1,0 +1,79 @@
+import kotlin.Boolean;
+
+-- Схема v3 (миграция 2.sqm): фильмы и сериалы, крутки HoYoverse, просмотры YouTube.
+
+-- Синхронизируемая. Фильм или сериал (TMDB) в моём списке. id = UUIDv5("watch:<kind>:<tmdb_id>").
+CREATE TABLE watch_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    tmdb_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    original_title TEXT,
+    poster_url TEXT,
+    year INTEGER,
+    genres TEXT,
+    status TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    runtime_min INTEGER,
+    episodes_total INTEGER,
+    episodes_watched INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (kind, tmdb_id)
+);
+
+-- Синхронизируемая. Просмотр: фильм целиком или несколько серий; minutes — потраченное время. id = UUIDv7.
+CREATE TABLE watch_event (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    item_id TEXT NOT NULL REFERENCES watch_item(id),
+    watched_at INTEGER NOT NULL,
+    utc_offset_min INTEGER NOT NULL,
+    episodes INTEGER NOT NULL DEFAULT 0,
+    minutes INTEGER NOT NULL
+);
+
+CREATE INDEX watch_event_time ON watch_event(watched_at);
+
+-- Синхронизируемая. Крутка (молитва/прыжок/сигнал) в играх HoYoverse. id = UUIDv5("gacha:<game>:<uid>:<pull_id>").
+CREATE TABLE gacha_pull (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    game TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    pull_id TEXT NOT NULL,
+    banner_type TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    rarity INTEGER NOT NULL,
+    pulled_at INTEGER NOT NULL
+);
+
+CREATE INDEX gacha_pull_order ON gacha_pull(game, uid, banner_type, pull_id);
+
+-- Синхронизируемая. Просмотр видео YouTube или трека YouTube Music. id = UUIDv5("yt:<source>:<video_id>:<watched_at>").
+CREATE TABLE yt_watch (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    source TEXT NOT NULL,
+    video_id TEXT,
+    title TEXT NOT NULL,
+    channel TEXT,
+    watched_at INTEGER NOT NULL,
+    duration_sec INTEGER,
+    utc_offset_min INTEGER NOT NULL,
+    origin TEXT NOT NULL
+);
+
+CREATE INDEX yt_watch_time ON yt_watch(watched_at);

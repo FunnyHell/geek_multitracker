@@ -30,6 +30,11 @@ class MalDeltaRow(
     val deltaEpisodes: Int, val deltaChapters: Int, val deltaVolumes: Int, val averageEpisodeSec: Int?,
 )
 
+/** Просмотр фильма или серий: интервал заканчивается в момент отметки. */
+class WatchRow(val itemId: String, val title: String, val posterUrl: String?, val kind: String, val episodes: Int, val interval: Interval)
+
+class VideoRow(val source: String, val title: String, val channel: String?, val interval: Interval)
+
 class SteamDailyDelta(val gameId: String, val date: CivilDate, val minutes: Long)
 
 /** Срез данных за период — вход для расчёта статистики и Wrapped. */
@@ -45,6 +50,8 @@ class ActivityData(
     val mal: List<MalDeltaRow>,
     val malGenres: Map<String, List<String>>,
     val steamDaily: List<SteamDailyDelta>,
+    val watches: List<WatchRow> = emptyList(),
+    val videos: List<VideoRow> = emptyList(),
 )
 
 /**
@@ -166,7 +173,32 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
             listOf(period.startDate.toString(), period.endDateExclusive.toString()),
         ) { SteamDailyDelta(it.string(0)!!, CivilDate.parse(it.string(1)!!), it.long(2)!!) }
 
-        return ActivityData(period, games, habits, apps, plays, trackArtists, artistGenres, gameGenres, mal, malGenres, steamDaily)
+        val watches = sql.query(
+            """
+            SELECT i.id, i.title, i.poster_url, i.kind, e.episodes, e.watched_at, e.minutes, e.utc_offset_min
+            FROM watch_event e JOIN watch_item i ON i.id = e.item_id
+            WHERE e.is_deleted = 0 AND i.is_deleted = 0 AND e.watched_at > ? AND e.watched_at - e.minutes * 60000 < ?
+            """.trimIndent(),
+            listOf(period.start, period.end),
+        ) {
+            val at = it.long(5)!!
+            WatchRow(it.string(0)!!, it.string(1)!!, it.string(2), it.string(3)!!, (it.long(4) ?: 0).toInt(),
+                Interval(at - it.long(6)!! * 60_000, at, it.long(7)!!.toInt()).clip(period))
+        }
+
+        // Длительность YouTube известна не всегда: без неё считаем 4 минуты (средний ролик/трек).
+        val videos = sql.query(
+            """
+            SELECT source, title, channel, watched_at, COALESCE(duration_sec, 240), utc_offset_min FROM yt_watch
+            WHERE is_deleted = 0 AND watched_at >= ? AND watched_at < ?
+            """.trimIndent(),
+            listOf(period.start, period.end),
+        ) {
+            val at = it.long(3)!!
+            VideoRow(it.string(0)!!, it.string(1)!!, it.string(2), Interval(at, at + it.long(4)!! * 1000, it.long(5)!!.toInt()))
+        }
+
+        return ActivityData(period, games, habits, apps, plays, trackArtists, artistGenres, gameGenres, mal, malGenres, steamDaily, watches, videos)
     }
 
     private fun linkGenres(table: String, key: String): Map<String, List<String>> =

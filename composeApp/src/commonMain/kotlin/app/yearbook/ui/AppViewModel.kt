@@ -487,7 +487,11 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                 "SELECT t.id, t.name, a.image_url FROM track t LEFT JOIN album a ON a.id = t.album_id WHERE t.is_deleted = 0 AND lower(t.name) LIKE ? LIMIT 20",
                 "Трек",
             ) { Entity.Track(it) } +
-            hits("SELECT id, name, image_url FROM album WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Альбом") { Entity.Album(it) }
+            hits("SELECT id, name, image_url FROM album WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Альбом") { Entity.Album(it) } +
+            graph.sql.query(
+                "SELECT tmdb_id, title, poster_url, kind FROM watch_item WHERE is_deleted = 0 AND (lower(title) LIKE ?1 OR lower(COALESCE(original_title, '')) LIKE ?1) LIMIT 20",
+                listOf(q),
+            ) { SearchHit(Entity.Movie(it.long(0)!!, it.string(3) == "TV"), it.string(1)!!, if (it.string(3) == "TV") "Сериал" else "Фильм", it.string(2)) }
     }
 
     /** Стек открытых страниц (игра, тайтл, трек, артист…) поверх текущего раздела. */

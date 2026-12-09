@@ -33,6 +33,12 @@ object Fmt {
 
     private fun Long.pad() = toString().padStart(2, '0')
 
+    /** Кодирование для query-параметра URL (UTF-8, всё кроме букв и цифр ASCII — %XX). */
+    fun urlEncode(s: String): String = s.encodeToByteArray().joinToString("") { b ->
+        val c = b.toInt().toChar()
+        if (b >= 0 && (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9')) c.toString() else "%" + (b.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0')
+    }
+
     fun grouped(n: Long): String = n.toString().reversed().chunked(3).joinToString(" ").reversed()
 
     val months = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
@@ -54,6 +60,8 @@ object Fmt {
         ActivityCategory.STUDY -> "Учёба"
         ActivityCategory.WORKOUT -> "Тренировки"
         ActivityCategory.PROJECTS -> "Проекты"
+        ActivityCategory.MOVIES -> "Кино и сериалы"
+        ActivityCategory.VIDEO -> "YouTube"
         ActivityCategory.APPS -> "Приложения"
         ActivityCategory.OTHER -> "Другое"
     }

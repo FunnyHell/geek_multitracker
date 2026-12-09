@@ -43,7 +43,7 @@ private fun rememberRunner(): Pair<String?, (suspend () -> String) -> Unit> {
 }
 
 @Composable
-private fun Step(n: Int, text: String) {
+internal fun Step(n: Int, text: String) {
     Text("$n. $text", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
 }
 
@@ -51,7 +51,7 @@ private fun Step(n: Int, text: String) {
 private fun Status(message: String?) = app.yearbook.ui.StatusMessage(message)
 
 @Composable
-private fun LinkButton(vm: AppViewModel, text: String, url: String) {
+internal fun LinkButton(vm: AppViewModel, text: String, url: String) {
     OutlinedButton(onClick = { vm.platform.openUrl(url) }) { Text("$text ↗") }
 }
 

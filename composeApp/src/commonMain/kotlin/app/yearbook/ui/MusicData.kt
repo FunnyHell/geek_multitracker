@@ -121,11 +121,7 @@ fun AppViewModel.artistIdByName(name: String): String? =
 
 /** Где послушать или посмотреть: Spotify — если трек оттуда, остальное — поиском по названию. */
 fun listenLinks(query: String, spotifyUrl: String?, deezerUrl: String?): List<Pair<String, String>> {
-    fun enc(s: String) = s.encodeToByteArray().joinToString("") { b ->
-        val c = b.toInt().toChar()
-        if (c.isLetterOrDigit() && b >= 0) c.toString() else "%" + (b.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0')
-    }
-    val q = enc(query)
+    val q = Fmt.urlEncode(query)
     return listOfNotNull(
         spotifyUrl?.let { "Spotify" to it },
         "YouTube Music" to "https://music.youtube.com/search?q=$q",
@@ -135,7 +131,4 @@ fun listenLinks(query: String, spotifyUrl: String?, deezerUrl: String?): List<Pa
 }
 
 fun youtubeSearch(query: String): String =
-    "https://www.youtube.com/results?search_query=" + query.encodeToByteArray().joinToString("") { b ->
-        val c = b.toInt().toChar()
-        if (c.isLetterOrDigit() && b >= 0) c.toString() else "%" + (b.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0')
-    }
+    "https://www.youtube.com/results?search_query=" + Fmt.urlEncode(query)
