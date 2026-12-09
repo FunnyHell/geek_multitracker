@@ -20,7 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
-import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
+import app.yearbook.ui.AdaptiveListDetail
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -52,7 +52,7 @@ fun GamesScreen(vm: AppViewModel) {
     val games = dashboard?.stats?.topGames.orEmpty()
     val selected = navigator.currentDestination?.contentKey
 
-    NavigableListDetailPaneScaffold(
+    AdaptiveListDetail(
         navigator = navigator,
         listPane = {
             AnimatedPane {

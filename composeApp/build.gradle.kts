@@ -41,6 +41,7 @@ kotlin {
             implementation(libs.compose.material3.navigation.suite)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.lifecycle.runtime.compose)
+            implementation(libs.navigationevent.compose)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

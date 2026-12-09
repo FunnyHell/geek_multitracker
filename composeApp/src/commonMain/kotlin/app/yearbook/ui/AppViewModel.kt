@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
 import app.yearbook.AppGraph
+import app.yearbook.ingest.GameKey
 import app.yearbook.analytics.ActivityData
 import app.yearbook.analytics.Intervals
 import app.yearbook.analytics.PeriodStats
@@ -222,7 +223,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                     "id" to Ids.androidApp(app.packageName), "package_name" to app.packageName, "label" to app.label,
                     "category" to (if (app.isGame) AppCategory.GAME else AppCategory.READER).name,
                     // Мобильная игра — это игра: её время попадает в «Игры» и сливается с ПК-версией по названию.
-                    "game_id" to if (app.isGame) graph.ingest.ensureGame(app.yearbook.ingest.GameKey(app.label, GamePlatform.ANDROID)) else null,
+                    "game_id" to if (app.isGame) graph.ingest.ensureGame(GameKey(app.label, GamePlatform.ANDROID)) else null,
                     "is_enabled" to enabled,
                 ),
             )
@@ -243,7 +244,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     /** Правило: процесс/путь/заголовок → игра с названием [title] (или название из группы [titleRegex]); [ignore] — исключение. */
     fun addRule(kind: GameMatchKind, pattern: String, title: String?, titleRegex: String?, ignore: Boolean) = io {
-        val gameId = title?.takeIf { it.isNotBlank() && !ignore }?.let { graph.ingest.ensureGame(app.yearbook.ingest.GameKey(it.trim())) }
+        val gameId = title?.takeIf { it.isNotBlank() && !ignore }?.let { graph.ingest.ensureGame(GameKey(it.trim())) }
         graph.writer.write {
             upsert(
                 "game_rule",
