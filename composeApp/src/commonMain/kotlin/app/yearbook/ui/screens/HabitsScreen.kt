@@ -176,10 +176,12 @@ private fun HabitDetail(vm: AppViewModel, h: HabitItem) {
         }
         if (period != null) {
             SectionCard("Календарь · ${dashboard?.choice?.label()}") {
-                CalendarGrid(days, period.startDate.epochDay, period.endDateExclusive.epochDay - 1, Color(h.colorArgb))
+                CalendarGrid(days, period.startDate.epochDay, period.endDateExclusive.epochDay - 1, Color(h.colorArgb), dayLabel = { day, ms ->
+                    "${Fmt.date(app.yearbook.core.Calendar.fromEpochDay(day))} · ${if (ms > 0) Fmt.hours(ms) else "не отмечено"}"
+                })
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { manual = true }) { Text("Добавить задним числом") }
             TextButton(onClick = { vm.archiveHabit(h.id) }) { Text("В архив") }
         }

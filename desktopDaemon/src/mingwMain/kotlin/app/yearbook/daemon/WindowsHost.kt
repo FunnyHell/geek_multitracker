@@ -230,6 +230,33 @@ private object Tray {
     val WM_TRAY: UINT = (WM_APP + 1).convert()
     val WM_REFRESH: UINT = (WM_APP + 2).convert()
 
+    /** Свой значок под размер значков трея при текущем масштабе экрана. */
+    private val icon: platform.windows.HICON? by lazy { runCatching { createIcon(platform.windows.GetSystemMetrics(platform.windows.SM_CXSMICON)) }.getOrNull() }
+
+    private fun createIcon(n: Int): platform.windows.HICON? = memScoped {
+        val px = AppIcon.pixels(n)
+        val bmi = alloc<platform.windows.BITMAPINFO>()
+        bmi.bmiHeader.biSize = sizeOf<platform.windows.BITMAPINFOHEADER>().convert()
+        bmi.bmiHeader.biWidth = n
+        bmi.bmiHeader.biHeight = -n // строки сверху вниз
+        bmi.bmiHeader.biPlanes = 1u
+        bmi.bmiHeader.biBitCount = 32u
+        bmi.bmiHeader.biCompression = platform.windows.BI_RGB.convert()
+        val bits = alloc<kotlinx.cinterop.COpaquePointerVar>()
+        val color = platform.windows.CreateDIBSection(null, bmi.ptr, platform.windows.DIB_RGB_COLORS.convert(), bits.ptr, null, 0u) ?: return@memScoped null
+        val dst = bits.value!!.reinterpret<kotlinx.cinterop.IntVar>()
+        for (i in px.indices) dst[i] = px[i] // BGRA в памяти = ARGB в Int (little-endian)
+        val mask = platform.windows.CreateBitmap(n, n, 1u, 1u, null)
+        val info = alloc<platform.windows.ICONINFO>()
+        info.fIcon = TRUE
+        info.hbmColor = color
+        info.hbmMask = mask
+        val h = platform.windows.CreateIconIndirect(info.ptr)
+        platform.windows.DeleteObject(color)
+        platform.windows.DeleteObject(mask)
+        h
+    }
+
     fun notify(op: UInt) = memScoped {
         val nid = alloc<NOTIFYICONDATAW>()
         nid.cbSize = sizeOf<NOTIFYICONDATAW>().convert()
@@ -237,7 +264,7 @@ private object Tray {
         nid.uID = 1u
         nid.uFlags = (NIF_ICON or NIF_MESSAGE or NIF_TIP).convert()
         nid.uCallbackMessage = WM_TRAY
-        nid.hIcon = LoadIconW(null, IDI_APPLICATION)
+        nid.hIcon = icon ?: LoadIconW(null, IDI_APPLICATION)
         val tip = state().tooltip.take(120)
         for (i in tip.indices) nid.szTip[i] = tip[i].code.toUShort()
         nid.szTip[tip.length] = 0u

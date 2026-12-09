@@ -202,7 +202,7 @@ private fun StoryContent(card: StoryCard) {
         }
         is StoryCard.CategorySplit -> {
             Caption("Куда ушло время")
-            DonutChart(card.totals.map { (c, ms) -> Slice(Fmt.category(c), CategoryColors.of(c), ms.toFloat()) }, "", "")
+            DonutChart(card.totals.map { (c, ms) -> Slice(Fmt.category(c), CategoryColors.of(c), ms.toFloat(), Fmt.hours(ms)) }, "", "")
             Caption("Больше всего — ${Fmt.category(card.totals.first().first).lowercase()}")
         }
         is StoryCard.Peak -> {

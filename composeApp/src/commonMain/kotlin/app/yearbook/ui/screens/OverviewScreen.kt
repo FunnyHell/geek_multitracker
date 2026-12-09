@@ -68,7 +68,7 @@ fun OverviewScreen(vm: AppViewModel, width: WidthClass, onOpenSettings: () -> Un
             item(span = { GridItemSpan(maxLineSpan) }) { Headline(d) }
             item { CategoryCard(d) }
             item(span = { GridItemSpan(if (maxLineSpan >= 2) 2 else 1) }) { TimelineCard(d) }
-            item { SectionCard("Ритм недели") { WeekHourHeatmap(d.stats.heatmap, MaterialTheme.colorScheme.primary, breakdown = d.stats.heatmapByCategory) } }
+            item { SectionCard("Ритм недели") { WeekHourHeatmap(d.stats.heatmap, MaterialTheme.colorScheme.primary, breakdown = d.stats.heatmapByCategory, weeks = weeksSpanned(d.stats.byDay.keys)) } }
             if (d.stats.topGames.isNotEmpty()) item {
                 SectionCard("Игры") { RankList(d.stats.topGames.take(5), CategoryColors.of(ActivityCategory.GAMES)) }
             }
@@ -111,7 +111,7 @@ private fun Headline(d: Dashboard) {
 @Composable
 private fun CategoryCard(d: Dashboard) {
     val slices = d.stats.totalsByCategory.filterValues { it > 0 }.toList().sortedByDescending { it.second }
-        .map { (c, ms) -> Slice(Fmt.category(c), CategoryColors.of(c), ms.toFloat()) }
+        .map { (c, ms) -> Slice(Fmt.category(c), CategoryColors.of(c), ms.toFloat(), Fmt.hours(ms)) }
     SectionCard("Куда ушло время") {
         DonutChart(slices, Fmt.hoursShort(d.stats.totalTrackedMs), "всего")
         EmptyHint("Музыка на фоне учитывается в своей категории, но не удваивает общее время.")
@@ -125,11 +125,11 @@ private fun TimelineCard(d: Dashboard) {
         val bars = (1..12).map { m ->
             val byCat = d.stats.byMonth[year * 100 + m].orEmpty()
             StackedBar(Fmt.monthsShort[m - 1], ActivityCategory.entries.mapNotNull { c ->
-                byCat[c]?.let { BarSegment(CategoryColors.of(c), it.toFloat()) }
-            })
+                byCat[c]?.let { BarSegment(CategoryColors.of(c), it.toFloat(), Fmt.category(c)) }
+            }, title = Fmt.monthKey(year * 100 + m))
         }
         SectionCard("По месяцам") {
-            StackedBarChart(bars)
+            StackedBarChart(bars, format = { Fmt.hours(it.toLong()) })
             d.stats.peakMonth?.let { EmptyHint("Самый насыщенный месяц — ${Fmt.monthKey(it.first)}: ${Fmt.hours(it.second)}") }
         }
     } else {
@@ -137,10 +137,18 @@ private fun TimelineCard(d: Dashboard) {
         val to = d.choice.period.endDateExclusive.epochDay
         val values = (from until to).map { (d.stats.byDay[it] ?: 0L) / 3_600_000f }
         SectionCard("По дням") {
-            AreaChart(values, MaterialTheme.colorScheme.primary)
+            AreaChart(values, MaterialTheme.colorScheme.primary, pointLabel = { i ->
+                "${Fmt.date(Calendar.fromEpochDay(from + i))} · ${Fmt.hours(d.stats.byDay[from + i] ?: 0L)}"
+            })
             val best = d.stats.peakDay
             if (best != null) EmptyHint("Пик — ${Fmt.date(best.first)}, ${Fmt.hours(best.second)}")
             else EmptyHint(Calendar.fromEpochDay(from).let { "С ${Fmt.date(it)}" })
         }
     }
+}
+
+/** Число недель между первым и последним днём с данными: «Ритм недели» за год показывает среднюю неделю, а не сумму. */
+internal fun weeksSpanned(days: Set<Long>): Double {
+    if (days.isEmpty()) return 1.0
+    return ((days.max() - days.min() + 1) / 7.0).coerceAtLeast(1.0)
 }

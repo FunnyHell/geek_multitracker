@@ -1,5 +1,6 @@
 package app.yearbook.ui.desktop
 
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.yearbook.collector.steam.SteamIdParser
 
 import androidx.compose.ui.unit.DpSize
@@ -184,6 +185,7 @@ fun main() {
             onCloseRequest = { driver.close(); exitApplication() },
             state = state,
             title = "Yearbook",
+            icon = appIcon,
         ) {
             window.minimumSize = java.awt.Dimension(380, 560)
             YearbookApp(vm)
@@ -206,4 +208,12 @@ object DaemonLauncher {
         ProcessBuilder(exe.absolutePath, "--background").inheritIO().start()
         repeat(30) { if (File(DataDir.path, "daemon.lock").exists()) return; Thread.sleep(100) }
     }
+}
+
+/** Значок окна и панели задач (рисуется tools/make_icons.py). */
+private val appIcon: androidx.compose.ui.graphics.painter.Painter? by lazy {
+    runCatching {
+        val img = object {}.javaClass.getResourceAsStream("/yearbook.png")!!.use { javax.imageio.ImageIO.read(it) }
+        androidx.compose.ui.graphics.painter.BitmapPainter(img.toComposeImageBitmap())
+    }.getOrNull()
 }

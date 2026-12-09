@@ -56,7 +56,7 @@ kotlin {
             includeDirs(sqliteSrc)
             extraOpts("-libraryPath", sqliteOut.get().asFile.absolutePath)
         }
-        binaries.all { linkerOpts("-Wl,--subsystem,windows", "-lpsapi", "-lcrypt32", "-lshell32", "-ladvapi32", "-luser32") }
+        binaries.all { linkerOpts("-Wl,--subsystem,windows", "-lpsapi", "-lcrypt32", "-lshell32", "-ladvapi32", "-luser32", "-lgdi32") }
     }
     linuxX64 {
         setupDaemon("dbus")

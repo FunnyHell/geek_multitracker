@@ -2,6 +2,8 @@ package app.yearbook.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
@@ -222,10 +224,18 @@ fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (
             }
             Row(verticalAlignment = Alignment.CenterVertically) { prev(); modes(); next() }
         }
-    } else {
-        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    } else BoxWithConstraints(modifier.fillMaxWidth()) {
+        val label = @Composable { m: Modifier ->
+            Text(choice.label(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = m)
+        }
+        if (maxWidth < 460.dp) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) { prev(); label(Modifier.weight(1f)); next(); TopActions() }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) { modes() }
+            }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             prev()
-            Text(choice.label(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            label(Modifier.weight(1f))
             modes()
             next()
             TopActions()

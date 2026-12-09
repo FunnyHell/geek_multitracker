@@ -134,7 +134,7 @@ private fun GameDetailPane(vm: AppViewModel, gameId: String) {
         GameInfoSection(vm, gameId)
         if (detail.byMonth.size > 1) {
             SectionCard("По месяцам") {
-                StackedBarChart(detail.byMonth.map { (k, ms) -> StackedBar(Fmt.monthsShort[k % 100 - 1], listOf(BarSegment(color, ms.toFloat()))) })
+                StackedBarChart(detail.byMonth.map { (k, ms) -> StackedBar(Fmt.monthsShort[k % 100 - 1], listOf(BarSegment(color, ms.toFloat())), title = Fmt.monthKey(k)) }, format = { Fmt.hours(it.toLong()) })
             }
         }
         SectionCard("Источники") {

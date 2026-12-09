@@ -61,18 +61,73 @@ fun rememberReveal(key: Any?, durationMs: Int = 700): Float {
     return a.value
 }
 
-data class BarSegment(val color: Color, val value: Float)
-data class StackedBar(val label: String, val segments: List<BarSegment>)
+/**
+ * Наведение мышью (ПК) и тап (телефон) по графику: [onHover] получает позицию курсора или null,
+ * тап закрепляет/снимает выбор через [onTap].
+ */
+fun Modifier.hoverTap(key: Any?, onHover: (Offset?) -> Unit, onTap: (Offset) -> Unit): Modifier = pointerInput(key) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent()
+            val pos = e.changes.firstOrNull()?.position ?: continue
+            when (e.type) {
+                PointerEventType.Move, PointerEventType.Enter -> onHover(pos)
+                PointerEventType.Exit -> onHover(null)
+                PointerEventType.Press -> onTap(pos)
+                else -> Unit
+            }
+        }
+    }
+}
 
-/** Столбцы с накоплением (время по месяцам × категории). */
+/** Выбор элемента графика: наведённый важнее закреплённого тапом. */
 @Composable
-fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, height: Int = 180) {
+fun <T> rememberChartSelection(key: Any?): ChartSelection<T> = remember(key) { ChartSelection() }
+
+class ChartSelection<T> {
+    var hovered by mutableStateOf<T?>(null)
+    var pinned by mutableStateOf<T?>(null)
+    val selected: T? get() = hovered ?: pinned
+    fun tap(v: T?) { pinned = if (v == pinned) null else v }
+}
+
+/** Строка легенды «■ название ··· значение». */
+@Composable
+fun LegendRow(color: Color, name: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Spacer(Modifier.width(8.dp))
+        Text(name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+data class BarSegment(val color: Color, val value: Float, val name: String = "")
+/** [title] — полная подпись для подсказки (например «Июль 2026»), [label] — короткая под столбцом. */
+data class StackedBar(val label: String, val segments: List<BarSegment>, val title: String = label)
+
+/**
+ * Столбцы с накоплением (время по месяцам × категории). С [format] интерактивны:
+ * наведение или тап по столбцу показывает под графиком итог и разбивку по сегментам.
+ */
+@Composable
+fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, height: Int = 180, format: ((Float) -> String)? = null) {
     val reveal = rememberReveal(bars)
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-    Canvas(modifier.fillMaxWidth().height(height.dp)) {
+    val sel = rememberChartSelection<Int>(bars)
+    var width by remember { mutableStateOf(0f) }
+    fun barAt(p: Offset): Int? = if (bars.isEmpty() || width <= 0f) null else (p.x / (width / bars.size)).toInt().takeIf { it in bars.indices }
+    Column(modifier.fillMaxWidth()) {
+    Canvas(
+        Modifier.fillMaxWidth().height(height.dp).then(
+            if (format == null) Modifier else Modifier.hoverTap(bars, { p -> sel.hovered = p?.let(::barAt) }, { p -> sel.tap(barAt(p)) }),
+        ),
+    ) {
+        width = size.width
         if (bars.isEmpty()) return@Canvas
+        val selected = sel.selected
         val labelH = 18.dp.toPx()
         val chartH = size.height - labelH
         val maxValue = max(bars.maxOf { b -> b.segments.sumOf { it.value.toDouble() }.toFloat() }, 1e-6f)
@@ -83,9 +138,10 @@ fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, heigh
         bars.forEachIndexed { i, bar ->
             var top = chartH
             val x = i * slot + (slot - barW) / 2
+            val dim = selected != null && selected != i
             bar.segments.forEach { s ->
                 val h = chartH * (s.value / maxValue) * reveal
-                if (h > 0.5f) drawRoundRect(s.color, Offset(x, top - h), Size(barW, h), CornerRadius(3.dp.toPx()))
+                if (h > 0.5f) drawRoundRect(if (dim) s.color.copy(alpha = 0.35f) else s.color, Offset(x, top - h), Size(barW, h), CornerRadius(3.dp.toPx()))
                 top -= h
             }
             if (bars.size <= 14 || i % 2 == 0) {
@@ -93,6 +149,20 @@ fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, heigh
                 drawText(layout, topLeft = Offset(i * slot + (slot - layout.size.width) / 2, chartH + 3.dp.toPx()))
             }
         }
+    }
+    if (format != null) {
+        val i = sel.selected
+        if (i == null) {
+            Text("Наведите или нажмите на столбец", style = MaterialTheme.typography.bodySmall, color = labelColor)
+        } else {
+            val bar = bars[i]
+            val total = bar.segments.sumOf { it.value.toDouble() }.toFloat()
+            Text("${bar.title} · ${if (total > 0f) format(total) else "ничего не отмечено"}", style = MaterialTheme.typography.labelLarge)
+            if (bar.segments.size > 1 || bar.segments.firstOrNull()?.name?.isNotEmpty() == true) {
+                bar.segments.filter { it.value > 0f }.sortedByDescending { it.value }.forEach { LegendRow(it.color, it.name, format(it.value)) }
+            }
+        }
+    }
     }
 }
 
@@ -107,7 +177,10 @@ fun WeekHourHeatmap(
     color: Color,
     modifier: Modifier = Modifier,
     breakdown: Map<ActivityCategory, Array<LongArray>>? = null,
+    /** Сколько недель в периоде: значения в подсказке делятся на это число («в среднем за неделю»). */
+    weeks: Double = 1.0,
 ) {
+    val avg = { ms: Long -> if (weeks <= 1.0) ms else (ms / weeks).toLong() }
     val reveal = rememberReveal(grid)
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -170,38 +243,54 @@ fun WeekHourHeatmap(
         if (breakdown != null) {
             val sel = selected
             if (sel == null) {
-                Text("Наведите или нажмите на клетку — покажу, из чего сложился час", style = MaterialTheme.typography.bodySmall, color = labelColor)
+                Text(
+                    if (weeks > 1.0) "Средняя неделя за ${weeks.toInt()} нед. Наведите или нажмите на клетку — покажу, из чего сложился час"
+                    else "Наведите или нажмите на клетку — покажу, из чего сложился час",
+                    style = MaterialTheme.typography.bodySmall, color = labelColor,
+                )
             } else {
                 val (d, h) = sel
                 val parts = breakdown.mapNotNull { (cat, g) -> g[d][h].takeIf { it > 0 }?.let { cat to it } }.sortedByDescending { it.second }
                 Text(
-                    "${Fmt.weekdays[d].replaceFirstChar { it.uppercase() }}, $h:00–${h + 1}:00 · всего ${Fmt.hours(grid[d][h])} за период",
+                    "${Fmt.weekdays[d].replaceFirstChar { it.uppercase() }}, $h:00–${h + 1}:00 · " +
+                        if (weeks > 1.0) "в среднем ${Fmt.hours(avg(grid[d][h]))} в неделю (всего ${Fmt.hours(grid[d][h])})"
+                        else "всего ${Fmt.hours(grid[d][h])}",
                     style = MaterialTheme.typography.labelLarge,
                 )
                 if (parts.isEmpty()) Text("Ничего не отмечено", style = MaterialTheme.typography.bodySmall, color = labelColor)
-                parts.forEach { (cat, ms) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(CategoryColors.of(cat)))
-                        Spacer(Modifier.width(8.dp))
-                        Text(Fmt.category(cat), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        Text(Fmt.hours(ms), style = MaterialTheme.typography.bodySmall, color = labelColor)
-                    }
-                }
+                parts.forEach { (cat, ms) -> LegendRow(CategoryColors.of(cat), Fmt.category(cat), Fmt.hours(avg(ms))) }
             }
         }
     }
 }
 
-data class Slice(val label: String, val color: Color, val value: Float)
+/** [detail] — значение для подсказки при наведении (например «12 ч 30 мин»). */
+data class Slice(val label: String, val color: Color, val value: Float, val detail: String = "")
 
 /** Кольцевая диаграмма долей с легендой. */
 @Composable
 fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: Modifier = Modifier) {
     val reveal = rememberReveal(slices, 900)
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    val sel = rememberChartSelection<Int>(slices)
+    var side by remember { mutableStateOf(0f) }
+    fun sliceAt(p: Offset): Int? {
+        val total = slices.sumOf { it.value.toDouble() }.takeIf { it > 0 } ?: return null
+        val c = side / 2
+        val dx = p.x - c; val dy = p.y - c
+        val r = sqrt(dx * dx + dy * dy)
+        if (r < c * 0.55f || r > c) return null
+        var deg = (kotlin.math.atan2(dy, dx) * 180.0 / kotlin.math.PI + 90.0)
+        if (deg < 0) deg += 360.0
+        var acc = 0.0
+        slices.forEachIndexed { i, s -> acc += 360.0 * s.value / total; if (deg <= acc) return i }
+        return null
+    }
+    val selected = sel.selected
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(150.dp)) {
+            Canvas(Modifier.size(150.dp).hoverTap(slices, { p -> sel.hovered = p?.let(::sliceAt) }, { p -> sel.tap(sliceAt(p)) })) {
+                side = size.width
                 val stroke = 22.dp.toPx()
                 val inset = stroke / 2
                 val arcSize = Size(size.width - stroke, size.height - stroke)
@@ -210,20 +299,24 @@ fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: M
                 var start = -90f
                 for (s in slices) {
                     val sweep = 360f * s.value / total * reveal
-                    if (sweep > 0.5f) drawArc(s.color, start, sweep - 1.2f, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+                    val i = slices.indexOf(s)
+                    val c = if (selected != null && selected != i) s.color.copy(alpha = 0.35f) else s.color
+                    val w = if (selected == i) stroke * 1.15f else stroke
+                    if (sweep > 0.5f) drawArc(c, start, sweep - 1.2f, false, Offset(inset, inset), arcSize, style = Stroke(w, cap = StrokeCap.Butt))
                     start += sweep
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(center, style = MaterialTheme.typography.titleLarge)
-                Text(caption, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 26.dp)) {
+                val s = selected?.let { slices.getOrNull(it) }
+                Text(s?.detail?.ifEmpty { null } ?: center, style = if (s != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(s?.label ?: caption, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(16.dp))
         val total = slices.sumOf { it.value.toDouble() }.coerceAtLeast(1e-9)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            slices.take(7).forEach { s ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            slices.take(7).forEachIndexed { i, s ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.hoverTap(slices, { p -> sel.hovered = if (p != null) i else null }, { sel.tap(i) })) {
                     Canvas(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))) { drawRect(s.color) }
                     Spacer(Modifier.width(8.dp))
                     Text("${s.label} · ${(s.value / total * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
@@ -235,9 +328,19 @@ fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: M
 
 /** График-область по дням (активность за период). */
 @Composable
-fun AreaChart(values: List<Float>, color: Color, modifier: Modifier = Modifier, height: Int = 120) {
+fun AreaChart(values: List<Float>, color: Color, modifier: Modifier = Modifier, height: Int = 120, pointLabel: ((Int) -> String)? = null) {
     val reveal = rememberReveal(values)
-    Canvas(modifier.fillMaxWidth().height(height.dp)) {
+    val sel = rememberChartSelection<Int>(values)
+    var width by remember { mutableStateOf(0f) }
+    fun indexAt(p: Offset): Int? = if (values.size < 2 || width <= 0f) null else (p.x / (width / (values.size - 1)) + 0.5f).toInt().coerceIn(values.indices)
+    val marker = MaterialTheme.colorScheme.onSurface
+    Column(modifier.fillMaxWidth()) {
+    Canvas(
+        Modifier.fillMaxWidth().height(height.dp).then(
+            if (pointLabel == null) Modifier else Modifier.hoverTap(values, { p -> sel.hovered = p?.let(::indexAt) }, { p -> sel.tap(indexAt(p)) }),
+        ),
+    ) {
+        width = size.width
         if (values.size < 2) return@Canvas
         val maxV = max(values.max(), 1e-6f)
         val stepX = size.width / (values.size - 1)
@@ -253,16 +356,49 @@ fun AreaChart(values: List<Float>, color: Color, modifier: Modifier = Modifier, 
         val area = Path().apply { addPath(line); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
         drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.02f))))
         drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        sel.selected?.let { i ->
+            val x = i * stepX
+            drawLine(marker.copy(alpha = 0.4f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+            drawCircle(color, 4.dp.toPx(), Offset(x, y(values[i])))
+        }
+    }
+    if (pointLabel != null) {
+        val i = sel.selected
+        Text(
+            if (i == null) "Наведите или нажмите на график" else pointLabel(i),
+            style = if (i == null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelLarge,
+            color = if (i == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
+    }
     }
 }
 
 /** Календарная сетка в стиле GitHub: колонки — недели, строки — дни недели. */
 @Composable
-fun CalendarGrid(days: Map<Long, Long>, fromEpochDay: Long, toEpochDay: Long, color: Color, modifier: Modifier = Modifier) {
+fun CalendarGrid(
+    days: Map<Long, Long>, fromEpochDay: Long, toEpochDay: Long, color: Color, modifier: Modifier = Modifier,
+    dayLabel: ((epochDay: Long, ms: Long) -> String)? = null,
+) {
     val empty = MaterialTheme.colorScheme.surfaceContainerHigh
+    val outline = MaterialTheme.colorScheme.onSurface
     val start = fromEpochDay - Calendar.fromEpochDay(fromEpochDay).dayOfWeek
     val weeks = ((toEpochDay - start) / 7 + 1).toInt()
-    Canvas(modifier.fillMaxWidth().aspectRatio(weeks / 7f)) {
+    val sel = rememberChartSelection<Long>(days)
+    var width by remember { mutableStateOf(0f) }
+    fun dayAt(p: Offset): Long? {
+        val cell = width / weeks
+        if (cell <= 0f) return null
+        val w = (p.x / cell).toInt(); val d = (p.y / cell).toInt()
+        val day = start + w * 7 + d
+        return day.takeIf { w in 0 until weeks && d in 0..6 && it in fromEpochDay..toEpochDay }
+    }
+    Column(modifier.fillMaxWidth()) {
+    Canvas(
+        Modifier.fillMaxWidth().aspectRatio(weeks / 7f).then(
+            if (dayLabel == null) Modifier else Modifier.hoverTap(days, { p -> sel.hovered = p?.let(::dayAt) }, { p -> sel.tap(dayAt(p)) }),
+        ),
+    ) {
+        width = size.width
         val cell = size.width / weeks
         val gap = cell * 0.15f
         val maxV = max(days.values.maxOrNull() ?: 1L, 1L).toFloat()
@@ -272,7 +408,17 @@ fun CalendarGrid(days: Map<Long, Long>, fromEpochDay: Long, toEpochDay: Long, co
             val v = (days[day] ?: 0L) / maxV
             val c = if (v <= 0f) empty else color.copy(alpha = 0.25f + 0.75f * v)
             drawRoundRect(c, Offset(w * cell + gap / 2, d * cell + gap / 2), Size(cell - gap, cell - gap), CornerRadius(cell * 0.2f))
+            if (sel.selected == day) drawRoundRect(outline, Offset(w * cell + gap / 2, d * cell + gap / 2), Size(cell - gap, cell - gap), CornerRadius(cell * 0.2f), style = Stroke(1.5.dp.toPx()))
         }
+    }
+    if (dayLabel != null) {
+        val day = sel.selected
+        Text(
+            if (day == null) "Наведите или нажмите на день" else dayLabel(day, days[day] ?: 0L),
+            style = if (day == null) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelLarge,
+            color = if (day == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
+    }
     }
 }
 

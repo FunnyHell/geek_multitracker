@@ -89,8 +89,11 @@ compose.desktop {
             packageVersion = "1.0.0"
             description = "Yearbook — персональный трекер активности и итоги года"
             modules("java.instrument", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
-            windows { menuGroup = "Yearbook"; upgradeUuid = "5b6d1a3e-2f7c-4e0a-9a51-7d7c4d8f2b10" }
-            linux { packageName = "yearbook-ui" }
+            windows {
+                menuGroup = "Yearbook"; upgradeUuid = "5b6d1a3e-2f7c-4e0a-9a51-7d7c4d8f2b10"
+                iconFile.set(project.file("icons/yearbook.ico"))
+            }
+            linux { packageName = "yearbook-ui"; iconFile.set(project.file("icons/yearbook.png")) }
         }
         buildTypes.release.proguard { isEnabled.set(true); configurationFiles.from(project.file("proguard-desktop.pro")) }
     }

@@ -326,9 +326,8 @@ fun GameInfoSection(vm: AppViewModel, gameId: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { g.features.forEach { AssistChip(onClick = {}, label = { Text(it) }) } }
         }
         g.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             EmptyHint("Источник: ${g.source}. Наград эти сервисы не отдают.")
-            Spacer(Modifier.weight(1f))
             g.storeUrl?.let { u -> OutlinedButton(onClick = { vm.platform.openUrl(u) }) { Text("Открыть ↗") } }
         }
     }

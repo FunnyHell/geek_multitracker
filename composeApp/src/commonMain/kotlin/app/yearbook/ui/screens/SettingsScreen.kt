@@ -90,7 +90,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
             var link by remember { mutableStateOf<String?>(null) }
             var peer by remember { mutableStateOf("") }
             EmptyHint("В локальной сети: покажите ссылку на одном устройстве и вставьте её на другом. Ссылка содержит одноразовый секрет — не пересылайте её посторонним.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { run { link = vm.platform.pairingLink(); if (link == null) "Сервер синхронизации не запущен" else "Ссылка готова" } }) { Text("Показать ссылку") }
                 Button(onClick = { run { vm.platform.syncNow() } }) { Text("Синхронизировать") }
             }
