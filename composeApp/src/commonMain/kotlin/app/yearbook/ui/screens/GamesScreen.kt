@@ -94,8 +94,15 @@ fun GamesScreen(vm: AppViewModel) {
                     val gacha by vm.gachaEnabled.collectAsState()
                     androidx.compose.foundation.layout.Row {
                         val live by vm.platform.deadlockMatch.collectAsState()
+                        val noCondebug by vm.platform.deadlockNoCondebug.collectAsState()
                         TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Deadlock) }) {
-                            Text(if (live?.ended == false) "● Deadlock: идёт матч →" else "Deadlock: статистика →")
+                            Text(
+                                when {
+                                    live?.ended == false -> "● Deadlock: идёт матч →"
+                                    noCondebug -> "Deadlock: нет -condebug, live не виден →"
+                                    else -> "Deadlock: статистика →"
+                                },
+                            )
                         }
                         if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
                     }

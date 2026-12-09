@@ -22,6 +22,10 @@ class DeadlockLogWatcher(scope: CoroutineScope) {
     private val _state = MutableStateFlow<DlLogState?>(null)
     val state: StateFlow<DlLogState?> = _state
 
+    private val _noCondebug = MutableStateFlow(false)
+    /** Игра запущена, но лог не пишется: нет параметра запуска -condebug. */
+    val noCondebug: StateFlow<Boolean> = _noCondebug
+
     /** null — лог не найден (игра не установлена или запускается без -condebug). */
     @Volatile var logFile: File? = null
         private set
@@ -33,7 +37,12 @@ class DeadlockLogWatcher(scope: CoroutineScope) {
             while (isActive) {
                 runCatching {
                     val f = logFile?.takeIf { it.isFile } ?: find()?.also { logFile = it; offset = -1 }
-                    if (f != null) {
+                    // С -condebug игра пишет лог с первых секунд; если через минуту после запуска файл старше процесса — параметра нет.
+                    val started = gameStartMs()
+                    val silent = started != null && System.currentTimeMillis() - started > 60_000 && (f == null || f.lastModified() < started)
+                    _noCondebug.value = silent
+                    if (silent) _state.value = null
+                    else if (f != null) {
                         val len = f.length()
                         if (offset < 0 || len < offset) {
                             // Первый запуск или игра пересоздала лог: восстанавливаем состояние по хвосту файла.
@@ -68,9 +77,14 @@ class DeadlockLogWatcher(scope: CoroutineScope) {
         runCatching { LocalDateTime.of(y, mo, d, h, mi, s).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrDefault(0L)
     }
 
-    private fun gameRunning() = ProcessHandle.allProcesses().anyMatch { p ->
+    private fun isGame(p: ProcessHandle) =
         p.info().command().map { it.lowercase().endsWith("\\deadlock.exe") || it.lowercase().endsWith("/deadlock") }.orElse(false)
-    }
+
+    private fun gameRunning() = ProcessHandle.allProcesses().anyMatch(::isGame)
+
+    /** Время запуска игры (null — не запущена). */
+    private fun gameStartMs(): Long? = ProcessHandle.allProcesses().filter(::isGame).findFirst()
+        .flatMap { it.info().startInstant() }.map { it.toEpochMilli() }.orElse(null)
 
     /** Папки библиотек Steam из libraryfolders.vdf → steamapps/common/Deadlock/game/citadel/console.log. */
     private fun find(): File? {

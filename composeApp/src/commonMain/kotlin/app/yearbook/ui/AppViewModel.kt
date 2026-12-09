@@ -97,9 +97,12 @@ interface Platform {
     val deadlockMatch: StateFlow<app.yearbook.collector.deadlock.DlLogState?> get() = NoMatch
     /** Найден ли console.log Deadlock (null — платформа не умеет). */
     val deadlockLogFound: Boolean? get() = null
+    /** Deadlock запущен без -condebug — живой матч не виден. */
+    val deadlockNoCondebug: StateFlow<Boolean> get() = NoCondebug
 }
 
 /** Найденное общим поиском. */
+private val NoCondebug = kotlinx.coroutines.flow.MutableStateFlow(false)
 private val NoMatch = kotlinx.coroutines.flow.MutableStateFlow<app.yearbook.collector.deadlock.DlLogState?>(null)
 
 data class SearchHit(val entity: Entity, val title: String, val kind: String, val imageUrl: String?)

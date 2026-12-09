@@ -351,7 +351,16 @@ private fun teamName(t: Int) = when (t) { 2 -> "Янтарь"; 3 -> "Сапфи�
 @Composable
 private fun LiveCard(vm: AppViewModel, me: Long, heroes: Map<Int, app.yearbook.collector.deadlock.DlHero>, onMatchEnded: () -> Unit) {
     val match by vm.platform.deadlockMatch.collectAsState()
+    val noCondebug by vm.platform.deadlockNoCondebug.collectAsState()
     val m = match
+    if (noCondebug) {
+        SectionCard("Live-карточка матча недоступна") {
+            Text("Deadlock запущен без параметра -condebug — игра не пишет лог, и Yearbook не видит ваш матч.", fontWeight = FontWeight.Medium)
+            EmptyHint("Steam → правой кнопкой по Deadlock → Свойства → Общие → Параметры запуска: допишите -condebug и перезапустите игру. Карточка появится сама в следующем матче.")
+            TextButton(onClick = { vm.platform.copyToClipboard("-condebug") }) { Text("Скопировать -condebug") }
+        }
+        return
+    }
     if (m == null || (m.ended && vm.graph.clock.nowMs() - m.startedAtMs > 3 * 3600_000L)) {
         if (vm.platform.deadlockLogFound == false) SectionCard("Live-карточка матча") {
             EmptyHint("Чтобы видеть текущий матч, добавьте параметр запуска -condebug: Steam → Deadlock → Свойства → Параметры запуска. Игра начнёт писать console.log, по нему Yearbook узнаёт номер матча.")

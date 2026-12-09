@@ -104,6 +104,7 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     private val deadlockLog = DeadlockLogWatcher(scope)
     override val deadlockMatch get() = deadlockLog.state
     override val deadlockLogFound: Boolean get() = deadlockLog.logFile != null
+    override val deadlockNoCondebug get() = deadlockLog.noCondebug
 
     init {
         scope.launch(Dispatchers.IO) {
