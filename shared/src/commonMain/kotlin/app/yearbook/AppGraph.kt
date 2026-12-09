@@ -141,6 +141,10 @@ class AppGraph(
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 
     /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
+    /** Кэш ответов внешних каталогов (общий для всех страниц). */
+    val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }
+    val music by lazy { app.yearbook.collector.music.MusicCatalog(http, metaCache) }
+
     val gameCatalog: app.yearbook.collector.metadata.GameCatalog by lazy {
         app.yearbook.collector.metadata.GameCatalog(http, sql, { vault.load(Settings.SECRET_RAWG)?.decodeToString() }, clock::nowMs)
     }
