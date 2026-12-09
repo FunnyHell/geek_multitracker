@@ -88,7 +88,7 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             packageName = "yearbook-ui"
             packageVersion = "1.0.0"
-            description = "Yearbook — персональный трекер активности и итоги года"
+            description = "Yearbook - personal activity tracker and year in review" // MSI (WiX) не принимает кириллицу в описании
             modules("java.instrument", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
             windows {
                 menuGroup = "Yearbook"; upgradeUuid = "5b6d1a3e-2f7c-4e0a-9a51-7d7c4d8f2b10"
