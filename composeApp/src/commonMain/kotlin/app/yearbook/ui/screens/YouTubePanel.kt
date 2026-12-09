@@ -49,20 +49,20 @@ private data class YtRow(val source: String, val videoId: String?, val title: St
 fun YouTubePanel(vm: AppViewModel) {
     val dashboard by vm.dashboard.collectAsState()
     val s = dashboard?.stats
-    val color = CategoryColors.of(ActivityCategory.VIDEO)
+    val color = app.yearbook.ui.theme.SourceColors.YouTube
     var version by remember { mutableIntStateOf(0) }
     var recent by remember { mutableStateOf<List<YtRow>>(emptyList()) }
     LaunchedEffect(version, dashboard) {
         recent = withContext(Dispatchers.Default) {
             vm.graph.sql.query(
-                "SELECT source, video_id, title, channel, watched_at, duration_sec FROM yt_watch WHERE is_deleted = 0 ORDER BY watched_at DESC LIMIT 30",
+                "SELECT source, video_id, title, channel, watched_at, duration_sec FROM yt_watch WHERE is_deleted = 0 AND source <> 'YTM' ORDER BY watched_at DESC LIMIT 30",
             ) { YtRow(it.string(0)!!, it.string(1), it.string(2)!!, it.string(3), it.long(4)!!, it.long(5)) }
         }
     }
     if (s != null && s.videoMs > 0) {
         Column {
             Text(Fmt.hours(s.videoMs), style = NumberStyle)
-            Text("на YouTube за период · YouTube Music считается музыкой", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("на YouTube за период · YouTube Music — в разделе «Музыка»", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (s.topChannels.isNotEmpty()) SectionCard("Каналы") {
             RankList(s.topChannels.take(15), color) { Fmt.hours(it.valueMs) }

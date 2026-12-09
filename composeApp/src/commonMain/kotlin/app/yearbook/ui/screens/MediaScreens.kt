@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SecondaryTabRow
@@ -60,9 +62,12 @@ private fun plays(r: Ranked) = Fmt.plural(r.count.toLong(), "прослушив�
 fun MusicScreen(vm: AppViewModel, width: WidthClass) {
     val dashboard by vm.dashboard.collectAsState()
     val s = dashboard?.stats
-    val color = CategoryColors.of(ActivityCategory.MUSIC)
+    val color = app.yearbook.ui.theme.SourceColors.Spotify
+    val ytColor = app.yearbook.ui.theme.SourceColors.YouTube
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Артисты", "Треки", "Альбомы", "Плейлисты", "Жанры")
+    val hasYtm = (s?.ytmMs ?: 0) > 0
+    val hasSpotify = (s?.playCount ?: 0) > 0
+    val tabs = listOfNotNull("Артисты", "Треки", "Альбомы", "Плейлисты", "Жанры", if (hasYtm) "YouTube Music" else null)
     var musicQuery by rememberSaveable { mutableStateOf("") }
     val musicSorts = remember {
         listOf(
@@ -75,13 +80,14 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
     val musicSort = musicSorts.first { it.label == musicSortLabel }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         PeriodBar(vm)
-        if (s == null || s.playCount == 0) {
-            EmptyHint("Нет прослушиваний за период. Подключите Spotify в настройках.")
+        if (s == null || (!hasSpotify && !hasYtm)) {
+            EmptyHint("Нет прослушиваний за период. Подключите Spotify или YouTube Music в настройках.")
             return@Column
         }
-        Text(Fmt.hours(s.musicTotalMs), style = NumberStyle)
-        Text("${Fmt.plural(s.playCount.toLong(), "прослушивание", "прослушивания", "прослушиваний")} · ${Fmt.plural(s.topArtists.size.toLong(), "артист", "артиста", "артистов")}",
+        Text(Fmt.hours(s.musicTotalMs + s.ytmMs), style = NumberStyle)
+        Text("${Fmt.plural((s.playCount + s.ytmPlays).toLong(), "прослушивание", "прослушивания", "прослушиваний")} · ${Fmt.plural(s.topArtists.size.toLong(), "артист", "артиста", "артистов")}",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hasYtm && hasSpotify) SourceSplit(s.musicTotalMs, s.ytmMs)
         val list: (Int) -> List<Ranked> = { i ->
             when (i) { 0 -> s.topArtists; 1 -> s.topTracks; 2 -> s.topAlbums; 3 -> s.topPlaylists; else -> s.musicGenres }
                 .filter { matches(it.name, musicQuery) }.sortedWith(musicSort.comparator).take(if (musicQuery.isBlank()) 25 else 100)
@@ -92,17 +98,21 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
                 tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                val valueText: (Ranked) -> String = if (tab == 4) ({ r -> Fmt.hours(r.valueMs) }) else ::plays
-                RankList(list(tab), color, onOpen = musicOpener(vm, tab), valueText = valueText)
+                if (tab == 5) YtmLists(s, ytColor, query = musicQuery)
+                else {
+                    val valueText: (Ranked) -> String = if (tab == 4) ({ r -> Fmt.hours(r.valueMs) }) else ::plays
+                    RankList(list(tab), color, onOpen = musicOpener(vm, tab), valueText = valueText)
+                }
             }
         } else {
             Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionCard("Артисты") { RankList(list(0).take(10), color, onOpen = musicOpener(vm, 0), valueText = ::plays) }
-                    SectionCard("Треки") { RankList(list(1).take(10), color, onOpen = musicOpener(vm, 1), valueText = ::plays) }
+                    if (hasSpotify) SectionCard("Артисты · Spotify") { RankList(list(0).take(10), color, onOpen = musicOpener(vm, 0), valueText = ::plays) }
+                    if (hasSpotify) SectionCard("Треки · Spotify") { RankList(list(1).take(10), color, onOpen = musicOpener(vm, 1), valueText = ::plays) }
+                    if (hasYtm) SectionCard("YouTube Music · ${Fmt.hours(s.ytmMs)}") { YtmLists(s, ytColor, query = musicQuery, limit = 10) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionCard("Альбомы") { RankList(list(2).take(10), color, onOpen = musicOpener(vm, 2), valueText = ::plays) }
+                    if (hasSpotify) SectionCard("Альбомы · Spotify") { RankList(list(2).take(10), color, onOpen = musicOpener(vm, 2), valueText = ::plays) }
                     if (s.musicGenres.isNotEmpty()) SectionCard("Жанры") { RankList(s.musicGenres.take(10), color) }
                     s.soundtracks.forEach { st ->
                         SectionCard("Во время «${st.title}»") { RankList(st.artists, color, onOpen = musicOpener(vm, 0)) }
@@ -111,6 +121,41 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
             }
         }
     }
+}
+
+/** Доля источников в общем времени музыки: полоса Spotify (зелёная) и YouTube Music (красная). */
+@Composable
+private fun SourceSplit(spotifyMs: Long, ytmMs: Long) {
+    val total = (spotifyMs + ytmMs).coerceAtLeast(1)
+    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().height(8.dp)) {
+            if (spotifyMs > 0) androidx.compose.foundation.layout.Box(
+                Modifier.weight(spotifyMs.toFloat() / total).fillMaxHeight()
+                    .background(app.yearbook.ui.theme.SourceColors.Spotify, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp)),
+            )
+            if (ytmMs > 0) androidx.compose.foundation.layout.Box(
+                Modifier.weight(ytmMs.toFloat() / total).fillMaxHeight()
+                    .background(app.yearbook.ui.theme.SourceColors.YouTube, androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("● Spotify ${Fmt.hours(spotifyMs)}", color = app.yearbook.ui.theme.SourceColors.Spotify, style = MaterialTheme.typography.bodySmall)
+            Text("● YouTube Music ${Fmt.hours(ytmMs)}", color = app.yearbook.ui.theme.SourceColors.YouTube, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** YouTube Music: треки и (если есть из Takeout) артисты. Время по заголовку окна — оценка сверху. */
+@Composable
+private fun YtmLists(s: app.yearbook.analytics.PeriodStats, color: androidx.compose.ui.graphics.Color, query: String, limit: Int = 25) {
+    val tracks = s.topYtmTracks.filter { matches(it.name, query) }.take(limit)
+    val artists = s.topYtmArtists.filter { matches(it.name, query) }.take(limit)
+    RankList(tracks, color) { Fmt.plural(it.count.toLong(), "раз", "раза", "раз") + " · " + Fmt.hours(it.valueMs) }
+    if (artists.isNotEmpty()) {
+        Text("Артисты", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        RankList(artists, color) { Fmt.hours(it.valueMs) }
+    }
+    EmptyHint("На ПК трек определяется по вкладке браузера, пауза не видна — время оценочное. Артист известен только для истории из Google Takeout.")
 }
 
 @Composable

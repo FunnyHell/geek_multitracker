@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,9 @@ import app.yearbook.collector.deadlock.DlMode
 import app.yearbook.collector.deadlock.DlPeriod
 import app.yearbook.collector.deadlock.DlReport
 import app.yearbook.collector.deadlock.HeroLine
+import app.yearbook.collector.deadlock.LiveEvent
+import app.yearbook.collector.deadlock.LiveExtra
+import app.yearbook.collector.deadlock.LivePlayer
 import app.yearbook.collector.deadlock.PlayerLine
 import app.yearbook.core.Calendar
 import app.yearbook.ui.AppViewModel
@@ -58,6 +62,7 @@ import app.yearbook.ui.SectionCard
 import app.yearbook.ui.StatusMessage
 import app.yearbook.ui.WidthClass
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -110,6 +115,7 @@ fun DeadlockScreen(vm: AppViewModel, width: WidthClass) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccountCard(vm, account, report) { account = it; report = null }
         if (account == null) return@Column
+        LiveCard(vm, account!!, report?.heroesById.orEmpty()) { reload++ }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DlPeriod.entries.forEach { p -> FilterChip(p == period, { period = p }, label = { Text(p.title) }) }
             Box(Modifier.width(8.dp))
@@ -332,5 +338,104 @@ private fun MatchRow(vm: AppViewModel, r: DlReport, m: DlMatch) {
             )
         }
         Text("${m.kills}/${m.deaths}/${m.assists}", fontWeight = FontWeight.Medium)
+    }
+}
+
+
+private fun teamName(t: Int) = when (t) { 2 -> "Янтарь"; 3 -> "Сапфир"; else -> "Команда $t" }
+
+/**
+ * Идущий матч: номер берётся из console.log игры, состав и счёт — из трансляции матча через deadlock-api.com.
+ * После конца матча статистика ниже обновляется сама (API нужно пару минут, чтобы его забрать).
+ */
+@Composable
+private fun LiveCard(vm: AppViewModel, me: Long, heroes: Map<Int, app.yearbook.collector.deadlock.DlHero>, onMatchEnded: () -> Unit) {
+    val match by vm.platform.deadlockMatch.collectAsState()
+    val m = match
+    if (m == null || (m.ended && vm.graph.clock.nowMs() - m.startedAtMs > 3 * 3600_000L)) {
+        if (vm.platform.deadlockLogFound == false) SectionCard("Live-карточка матча") {
+            EmptyHint("Чтобы видеть текущий матч, добавьте параметр запуска -condebug: Steam → Deadlock → Свойства → Параметры запуска. Игра начнёт писать console.log, по нему Yearbook узнаёт номер матча.")
+        }
+        return
+    }
+    var players by remember(m.matchId) { mutableStateOf<List<LivePlayer>>(emptyList()) }
+    var status by remember(m.matchId) { mutableStateOf<String?>("Подключаемся к трансляции матча…") }
+    var extra by remember(m.matchId) { mutableStateOf<Map<Long, LiveExtra>>(emptyMap()) }
+    var now by remember { mutableStateOf(vm.graph.clock.nowMs()) }
+    LaunchedEffect(Unit) { while (true) { now = vm.graph.clock.nowMs(); delay(15_000) } }
+    LaunchedEffect(m.matchId, m.ended) {
+        if (m.ended) {
+            delay(120_000); onMatchEnded(); return@LaunchedEffect
+        }
+        var stop = false
+        while (!stop) {
+            vm.graph.deadlockLive.stream(m.matchId).collect { e ->
+                when (e) {
+                    is LiveEvent.Status -> if (players.isEmpty()) status = e.message
+                    is LiveEvent.Players -> { players = e.players; status = null }
+                    is LiveEvent.Failed -> { status = e.message; stop = true }
+                }
+            }
+            if (!stop) delay(15_000) // поток оборвался — переподключаемся (тот же матч берётся из кэша сервиса)
+        }
+    }
+    val known = players.map { it.accountId to it.heroId }
+    LaunchedEffect(m.matchId, known.size) {
+        if (known.size >= 2) extra = runCatching { withContext(Dispatchers.Default) { vm.graph.deadlock.liveExtra(me, known, m.matchId) } }.getOrDefault(extra)
+    }
+
+    SectionCard(if (m.ended) "Матч завершён" else "● Идёт матч") {
+        val minutes = ((now - m.startedAtMs) / 60_000).coerceAtLeast(0)
+        Text(
+            "Матч ${m.matchId}" + (if (!m.ended && m.startedAtMs > 0) " · с лобби прошло $minutes мин" else "") +
+                (if (m.ended) " · статистика ниже обновится через пару минут" else ""),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        status?.let { EmptyHint(it) }
+        if (players.isEmpty()) return@SectionCard
+        val myTeam = players.firstOrNull { it.accountId == me }?.team
+        val teams = players.groupBy { it.team }.toList().sortedBy { (t, _) -> if (t == myTeam) 0 else 1 }
+        val souls = teams.associate { (t, l) -> t to l.sumOf { it.netWorth } }
+        if (souls.size == 2) {
+            val (a, b) = teams.map { souls[it.first] ?: 0 }
+            val diff = a - b
+            Text(
+                "Души: ${teamName(teams[0].first)} ${Fmt.grouped(a.toLong())} — ${Fmt.grouped(b.toLong())} ${teamName(teams[1].first)}" +
+                    if (diff != 0) " (${if (diff > 0) "+" else "−"}${Fmt.grouped(kotlin.math.abs(diff).toLong())})" else "",
+                fontWeight = FontWeight.Medium, color = if (myTeam == null) Color.Unspecified else if (diff >= 0) Win else Loss,
+            )
+        }
+        teams.forEach { (team, list) ->
+            Text(
+                teamName(team) + if (team == myTeam) " — ваша команда" else "",
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp),
+            )
+            list.sortedByDescending { it.netWorth }.forEach { p -> LivePlayerRow(vm, p, heroes[p.heroId], extra[p.accountId], p.accountId == me) }
+        }
+        EmptyHint("Трансляция идёт с задержкой Valve (~1–2 мин). Игрок появляется в списке после первого изменения его данных.")
+    }
+}
+
+@Composable
+private fun LivePlayerRow(vm: AppViewModel, p: LivePlayer, hero: app.yearbook.collector.deadlock.DlHero?, x: LiveExtra?, isMe: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        RemoteImage(vm, hero?.icon, hero?.name, Modifier.size(32.dp), RoundedCornerShape(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                (p.name.ifBlank { "#${p.accountId}" }) + (hero?.name?.let { " · $it" } ?: ""),
+                fontWeight = if (isMe) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val bits = buildList {
+                Deadlock.rankName(x?.badge)?.let { add(it) }
+                if (x != null && x.heroMatches > 0) add("на герое ${x.heroMatches} · ${pct(x.heroWins.toDouble() / x.heroMatches)}")
+                if (x != null && !isMe && x.withYou > 0) add("с вами ${x.withYou}")
+                if (x != null && !isMe && x.againstYou > 0) add("против ${x.againstYou}")
+            }
+            if (bits.isNotEmpty()) Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${p.kills}/${p.deaths}/${p.assists}", fontWeight = FontWeight.Medium)
+            Text("${Fmt.grouped(p.netWorth.toLong())} душ · ур. ${p.level}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

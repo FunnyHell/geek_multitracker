@@ -104,6 +104,12 @@ fun YearbookTheme(
 }
 
 /** Цвета категорий фиксированы: одна и та же категория одинакова на всех графиках и в Итогах. */
+/** Фирменные цвета источников: Spotify — зелёный, YouTube / YouTube Music — красный. */
+object SourceColors {
+    val Spotify = androidx.compose.ui.graphics.Color(0xFF1DB954)
+    val YouTube = androidx.compose.ui.graphics.Color(0xFFFF3B3B)
+}
+
 object CategoryColors {
     fun of(c: ActivityCategory): Color = when (c) {
         ActivityCategory.GAMES -> Color(0xFF6C8EF5)

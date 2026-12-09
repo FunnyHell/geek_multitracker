@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import app.yearbook.sql.queryOne
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +93,10 @@ fun GamesScreen(vm: AppViewModel) {
                     } else PeriodBar(vm)
                     val gacha by vm.gachaEnabled.collectAsState()
                     androidx.compose.foundation.layout.Row {
-                        TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Deadlock) }) { Text("Deadlock: статистика →") }
+                        val live by vm.platform.deadlockMatch.collectAsState()
+                        TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Deadlock) }) {
+                            Text(if (live?.ended == false) "● Deadlock: идёт матч →" else "Deadlock: статистика →")
+                        }
                         if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
                     }
                     ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти игру", modifier = Modifier.padding(vertical = 4.dp))
@@ -138,6 +142,7 @@ internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
             Text(lifetime?.name ?: "", style = MaterialTheme.typography.headlineMedium)
             lifetime?.let { Text(Fmt.hours(it.valueMs), style = NumberStyle); Text("за всё время", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             EmptyHint("В выбранном периоде сессий нет.")
+            DeadlockLink(vm, gameId)
             GameInfoSection(vm, gameId)
         }
         return
@@ -152,6 +157,7 @@ internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
         Text(Fmt.hours(detail.totalMs), style = NumberStyle)
         Text(Fmt.plural(detail.sessions.toLong(), "сессия", "сессии", "сессий") + " за период", color = MaterialTheme.colorScheme.onSurfaceVariant)
         lifetime?.let { Text("За всё время: ${Fmt.hours(it.valueMs)}", style = MaterialTheme.typography.titleMedium) }
+        DeadlockLink(vm, gameId)
         GameInfoSection(vm, gameId)
         if (detail.byMonth.size > 1) {
             SectionCard("По месяцам") {
@@ -181,4 +187,23 @@ private fun sourceName(s: String) = when (s) {
     "STEAM_PRESENCE" -> "Статус Steam"
     "ANDROID_USAGE" -> "Android"
     else -> s
+}
+
+
+/** Steam AppID Deadlock. */
+private const val DEADLOCK_APP_ID = 1422450L
+
+/** На странице Deadlock — переход к подробной статистике матчей. */
+@Composable
+private fun DeadlockLink(vm: AppViewModel, gameId: String) {
+    val isDeadlock = remember(gameId) {
+        vm.graph.sql.queryOne("SELECT steam_app_id, normalized_title FROM game WHERE id = ?", listOf(gameId)) {
+            it.long(0) == DEADLOCK_APP_ID || it.string(1) == "deadlock"
+        } == true
+    }
+    if (!isDeadlock) return
+    val live by vm.platform.deadlockMatch.collectAsState()
+    androidx.compose.material3.FilledTonalButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Deadlock) }) {
+        Text(if (live?.ended == false) "● Идёт матч — открыть live и статистику" else "Статистика матчей: винрейт, герои, напарники →")
+    }
 }

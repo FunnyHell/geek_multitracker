@@ -93,9 +93,15 @@ interface Platform {
     fun openFolder(path: String) = Unit
     /** Цвета темы изменились — ПК красит под них заголовок окна. */
     fun onThemeColors(background: Int, onBackground: Int, dark: Boolean) = Unit
+    /** Идущий матч Deadlock по console.log игры (только ПК). */
+    val deadlockMatch: StateFlow<app.yearbook.collector.deadlock.DlLogState?> get() = NoMatch
+    /** Найден ли console.log Deadlock (null — платформа не умеет). */
+    val deadlockLogFound: Boolean? get() = null
 }
 
 /** Найденное общим поиском. */
+private val NoMatch = kotlinx.coroutines.flow.MutableStateFlow<app.yearbook.collector.deadlock.DlLogState?>(null)
+
 data class SearchHit(val entity: Entity, val title: String, val kind: String, val imageUrl: String?)
 
 /** Строка сводки «Подключения»: что подключено и когда пришли последние данные. */

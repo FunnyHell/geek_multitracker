@@ -53,6 +53,11 @@ class PeriodStats(
     val topWatched: List<Ranked> = emptyList(),
     val videoMs: Long = 0,
     val topChannels: List<Ranked> = emptyList(),
+    /** YouTube Music: время, треки и артисты (артист — канал «… - Topic» из Takeout; по заголовку окна его нет). */
+    val ytmMs: Long = 0,
+    val ytmPlays: Int = 0,
+    val topYtmTracks: List<Ranked> = emptyList(),
+    val topYtmArtists: List<Ranked> = emptyList(),
 )
 
 object StatsCalculator {
@@ -213,6 +218,15 @@ object StatsCalculator {
             videoMs = totals[ActivityCategory.VIDEO] ?: 0L,
             topChannels = data.videos.filter { it.source != "YTM" }.groupBy { it.channel ?: it.title }.map { (ch, r) ->
                 Ranked(ch, ch, null, r.sumOf { it.interval.length }, r.size)
+            }.sortedByDescending { it.valueMs }.take(TOP * 3),
+            ytmMs = data.videos.filter { it.source == "YTM" }.sumOf { it.interval.length },
+            ytmPlays = data.videos.count { it.source == "YTM" },
+            topYtmTracks = data.videos.filter { it.source == "YTM" }.groupBy { it.title }.map { (t, r) ->
+                val artist = r.firstNotNullOfOrNull { it.channel }?.removeSuffix(" - Topic")
+                Ranked("ytm:$t", if (artist != null) "$t — $artist" else t, null, r.sumOf { it.interval.length }, r.size)
+            }.sortedByDescending { it.valueMs }.take(TOP * 3),
+            topYtmArtists = data.videos.filter { it.source == "YTM" && it.channel != null }.groupBy { it.channel!!.removeSuffix(" - Topic") }.map { (a, r) ->
+                Ranked("ytma:$a", a, null, r.sumOf { it.interval.length }, r.size)
             }.sortedByDescending { it.valueMs }.take(TOP * 3),
         )
     }

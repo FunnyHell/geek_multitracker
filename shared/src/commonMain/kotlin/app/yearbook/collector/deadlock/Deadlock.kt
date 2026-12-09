@@ -133,6 +133,33 @@ class Deadlock(private val http: HttpClient, private val cache: MetaCache) {
         runCatching { json("rank|$accountId", 30 * 60_000L, "/v1/players/rank", "account_ids" to accountId).list.firstOrNull()?.get("badge").long?.toInt() }
             .getOrNull()
 
+    /** Для карточки идущего матча: ранги, опыт каждого на его герое, сколько раз вы были с ним в одной команде и против. */
+    suspend fun liveExtra(me: Long, players: List<Pair<Long, Int>>, matchId: Long): Map<Long, LiveExtra> = coroutineScope {
+        val ids = players.map { it.first }.distinct().sorted().joinToString(",")
+        val ranksD = async {
+            runCatching {
+                json("liverank|$matchId|${players.size}", 60 * 60_000L, "/v1/players/rank", "account_ids" to ids).list
+                    .mapNotNull { x -> (x["account_id"].long ?: return@mapNotNull null) to x["badge"].long?.toInt() }.toMap()
+            }.getOrDefault(emptyMap())
+        }
+        val heroD = async {
+            runCatching {
+                json("livehero|$matchId|${players.size}", 60 * 60_000L, "/v1/players/hero-stats", "account_ids" to ids).list.mapNotNull { x ->
+                    val a = x["account_id"].long ?: return@mapNotNull null
+                    val h = x["hero_id"].long?.toInt() ?: return@mapNotNull null
+                    (a to h) to ((x["matches_played"].long?.toInt() ?: 0) to (x["wins"].long?.toInt() ?: 0))
+                }.toMap()
+            }.getOrDefault(emptyMap())
+        }
+        val mates = runCatching { players(me, "mate", null, false) }.getOrDefault(emptyList()).associate { it.accountId to it.matches }
+        val enemies = runCatching { players(me, "enemy", null, false) }.getOrDefault(emptyList()).associate { it.accountId to it.matches }
+        val ranks = ranksD.await(); val hero = heroD.await()
+        players.associate { (id, heroId) ->
+            val hs = hero[id to heroId]
+            id to LiveExtra(ranks[id], hs?.first ?: 0, hs?.second ?: 0, mates[id] ?: 0, enemies[id] ?: 0)
+        }
+    }
+
     suspend fun report(accountId: Long, period: DlPeriod, mode: DlMode, nowMs: Long, offsetMin: Int, refresh: Boolean = false): DlReport = coroutineScope {
         val fromS: Long? = when (period) {
             DlPeriod.ALL -> null

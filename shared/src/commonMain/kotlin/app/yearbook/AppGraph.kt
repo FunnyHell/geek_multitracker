@@ -169,6 +169,7 @@ class AppGraph(
     /** Кэш ответов внешних каталогов (общий для всех страниц). */
     val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }
     val deadlock by lazy { app.yearbook.collector.deadlock.Deadlock(http, metaCache) }
+    val deadlockLive by lazy { app.yearbook.collector.deadlock.DeadlockLive(http, clock::nowMs) }
     val shikimori by lazy { app.yearbook.collector.mal.Shikimori(http, metaCache) }
     val music by lazy { app.yearbook.collector.music.MusicCatalog(http, metaCache) }
 

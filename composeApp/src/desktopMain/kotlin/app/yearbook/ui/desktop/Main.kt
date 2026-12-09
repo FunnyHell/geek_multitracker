@@ -101,6 +101,9 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override val isDesktop = true
     private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
     override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
+    private val deadlockLog = DeadlockLogWatcher(scope)
+    override val deadlockMatch get() = deadlockLog.state
+    override val deadlockLogFound: Boolean get() = deadlockLog.logFile != null
 
     init {
         scope.launch(Dispatchers.IO) {
