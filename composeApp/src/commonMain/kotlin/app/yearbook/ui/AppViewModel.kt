@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
 import app.yearbook.AppGraph
+import app.yearbook.Settings
+import app.yearbook.collector.steam.SteamWebApi
+import app.yearbook.collector.steam.SteamIdParser
 import app.yearbook.ingest.GameKey
 import app.yearbook.analytics.ActivityData
 import app.yearbook.analytics.Intervals
@@ -55,6 +58,8 @@ interface Platform {
     fun userFunFactsJson(): String?
     /** Перезапустить коллекторы после изменения настроек. */
     fun reloadCollectors()
+    /** SteamID64 аккаунта, входившего в локальный Steam (десктоп); null — если Steam не найден. */
+    suspend fun detectSteamId(): String? = null
     /** Установленные приложения для белого списка UsageStats (Android); на десктопе — пусто. */
     suspend fun installedApps(): List<InstalledApp> = emptyList()
 }
@@ -206,6 +211,30 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         platform.reloadCollectors()
     }
     fun hasSecret(key: String): Boolean = graph.vault.load(key) != null
+
+    /**
+     * SteamID64 из того, что вставил пользователь: число, ссылка /profiles/… или /id/<имя>
+     * (последнее — через Web API, нужен сохранённый ключ). Сохраняет и перезапускает коллекторы.
+     */
+    suspend fun applySteamProfile(input: String): String = withContext(Dispatchers.Default) {
+        val id = SteamIdParser.fromText(input)
+            ?: SteamIdParser.vanityName(input)?.let { name ->
+                val key = graph.vault.load(Settings.SECRET_STEAM_KEY)?.decodeToString()
+                    ?: error("Для ссылки вида /id/$name сначала сохраните ключ Web API — или вставьте ссылку /profiles/7656…")
+                SteamWebApi(graph.http) { key }.resolveVanity(name) ?: error("Steam не нашёл профиль «$name»")
+            }
+            ?: error("Не похоже на SteamID64 или ссылку на профиль Steam")
+        graph.settings[Settings.STEAM_ID] = id
+        platform.reloadCollectors()
+        id
+    }
+
+    suspend fun detectSteamProfile(): String {
+        val id = platform.detectSteamId() ?: error("Локальный Steam не найден или в нём ещё не входили")
+        graph.settings[Settings.STEAM_ID] = id
+        platform.reloadCollectors()
+        return id
+    }
 
     // ---------- Белый список приложений (Android) ----------
 

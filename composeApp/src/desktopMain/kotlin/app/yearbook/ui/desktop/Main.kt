@@ -1,5 +1,7 @@
 package app.yearbook.ui.desktop
 
+import app.yearbook.collector.steam.SteamIdParser
+
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -127,6 +129,27 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     }
     override fun userFunFactsJson(): String? = File(DataDir.path, "equivalents.json").takeIf { it.exists() }?.readText()
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
+
+    override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {
+        steamRoots().map { File(it, "config/loginusers.vdf") }.firstOrNull { it.isFile }
+            ?.let { SteamIdParser.fromLoginUsers(it.readText()) }
+    }
+
+    /** Где бывает Steam: реестр и стандартный путь на Windows; нативный, Flatpak и Snap на Linux. */
+    private fun steamRoots(): List<File> {
+        val home = System.getProperty("user.home")
+        val os = System.getProperty("os.name").lowercase()
+        return if (os.contains("win")) {
+            val fromRegistry = runCatching {
+                val p = ProcessBuilder("reg", "query", "HKCU\\Software\\Valve\\Steam", "/v", "SteamPath").redirectErrorStream(true).start()
+                p.inputStream.bufferedReader().readText().lineSequence().firstOrNull { "SteamPath" in it }
+                    ?.substringAfter("REG_SZ")?.trim()
+            }.getOrNull()
+            listOfNotNull(fromRegistry, "C:/Program Files (x86)/Steam", "C:/Program Files/Steam").map(::File)
+        } else {
+            listOf("$home/.steam/steam", "$home/.local/share/Steam", "$home/.var/app/com.valvesoftware.Steam/.local/share/Steam", "$home/snap/steam/common/.local/share/Steam").map(::File)
+        }
+    }
 }
 
 fun main() {
@@ -175,7 +198,8 @@ object DaemonLauncher {
         val candidates = listOfNotNull(
             explicit,
             File(System.getProperty("compose.application.resources.dir") ?: ".", exeName),
-            File(File(System.getProperty("java.home")).parentFile?.parentFile, exeName),
+            // Корень дистрибутива: <app>/runtime → <app>/yearbook-daemon(.exe).
+            File(File(System.getProperty("java.home")).parentFile, exeName),
         )
         val exe = candidates.firstOrNull { it.canExecute() } ?: return
         ProcessBuilder(exe.absolutePath, "--background").inheritIO().start()

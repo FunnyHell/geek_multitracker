@@ -90,30 +90,10 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        SectionCard("Steam") {
-            EmptyHint("SteamID64 — число из адреса профиля. Ключ Web API: steamcommunity.com/dev/apikey. Для точных сессий откройте «Игровую информацию» в приватности профиля.")
-            SettingField(vm, Settings.STEAM_ID, "SteamID64")
-            SecretField(vm, Settings.SECRET_STEAM_KEY, "Ключ Steam Web API")
-        }
-
-        SectionCard("Spotify") {
-            EmptyHint("Создайте приложение на developer.spotify.com (нужен Premium), добавьте Redirect URI http://127.0.0.1:43123/callback/spotify (ПК) и yearbook://oauth/spotify (Android).")
-            SettingField(vm, Settings.SPOTIFY_CLIENT_ID, "Client ID")
-            Button(onClick = { run { vm.platform.login("spotify").getOrThrow(); vm.platform.reloadCollectors(); "Spotify подключён" } }) { Text("Войти в Spotify") }
-        }
-
-        SectionCard("MyAnimeList") {
-            EmptyHint("Client ID: myanimelist.net/apiconfig, тип App Type — other, Redirect URI как у Spotify, но с /mal.")
-            SettingField(vm, Settings.MAL_CLIENT_ID, "Client ID")
-            Button(onClick = { run { vm.platform.login("mal").getOrThrow(); vm.platform.reloadCollectors(); "MyAnimeList подключён" } }) { Text("Войти в MyAnimeList") }
-        }
-
-        SectionCard("Метаданные игр") {
-            EmptyHint("Жанры и обложки для игр вне Steam. IGDB — через приложение Twitch (dev.twitch.tv), RAWG — бесплатный ключ rawg.io/apidocs.")
-            SettingField(vm, Settings.IGDB_CLIENT_ID, "IGDB Client ID")
-            SecretField(vm, Settings.SECRET_IGDB, "IGDB Client Secret")
-            SecretField(vm, Settings.SECRET_RAWG, "RAWG API key")
-        }
+        SteamCard(vm)
+        SpotifyCard(vm)
+        MalCard(vm)
+        MetadataCard(vm, secretField = { k, l -> SecretField(vm, k, l) }, settingField = { k, l -> SettingField(vm, k, l) })
 
         if (!vm.platform.isDesktop) TrackedAppsCard(vm) else RulesCard(vm)
 

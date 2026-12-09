@@ -52,7 +52,8 @@ class LinuxHost : NativeHost {
     override fun launchUi() {
         val pid = readFile("$dataDir/ui.pid")?.trim()?.toLongOrNull()
         if (pid != null && isProcessAlive(pid)) return
-        listOf("$exeDir/yearbook-ui", "$exeDir/../yearbook-ui/bin/yearbook-ui", "/opt/yearbook-ui/bin/yearbook-ui")
+        // jpackage на Linux: <корень>/bin/yearbook-ui, демон — в <корень>/lib/app/resources.
+        listOf("$exeDir/../../../bin/yearbook-ui", "$exeDir/yearbook-ui","$exeDir/../yearbook-ui/bin/yearbook-ui", "/opt/yearbook-ui/bin/yearbook-ui")
             .firstOrNull { Files.exists(it) }
             ?.let { system("${shQuote(it)} >/dev/null 2>&1 &") }
     }

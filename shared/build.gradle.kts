@@ -77,6 +77,43 @@ kotlin {
     }
 }
 
+// Встроенные Client ID (Spotify / MAL / IGDB): регистрируются один раз владельцем сборки и вшиваются в приложение,
+// чтобы пользователю оставалось только нажать «Войти». Источник — local.properties (не в git) или переменные окружения.
+val builtInKeysDir = layout.buildDirectory.dir("generated/builtInKeys/commonMain/kotlin")
+val localProps = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orElse("")
+fun builtInKey(prop: String, env: String) = localProps.map { text ->
+    text.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("$prop=") }?.substringAfter('=')?.trim().orEmpty()
+}.zip(providers.environmentVariable(env).orElse("")) { fromFile, fromEnv -> fromFile.ifBlank { fromEnv } }
+
+val generateBuiltInKeys by tasks.registering {
+    val spotify = builtInKey("yearbook.spotify.clientId", "YEARBOOK_SPOTIFY_CLIENT_ID")
+    val mal = builtInKey("yearbook.mal.clientId", "YEARBOOK_MAL_CLIENT_ID")
+    val igdb = builtInKey("yearbook.igdb.clientId", "YEARBOOK_IGDB_CLIENT_ID")
+    inputs.property("spotify", spotify)
+    inputs.property("mal", mal)
+    inputs.property("igdb", igdb)
+    val out = builtInKeysDir
+    outputs.dir(out)
+    doLast {
+        fun lit(v: String) = if (v.isBlank()) "null" else "\"" + v.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "\""
+        val file = out.get().asFile.resolve("app/yearbook/BuiltInKeys.kt")
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            |package app.yearbook
+            |
+            |/** Сгенерировано из local.properties / окружения. Публичные Client ID (PKCE), не секреты. */
+            |object BuiltInKeys {
+            |    val spotifyClientId: String? = ${lit(spotify.get())}
+            |    val malClientId: String? = ${lit(mal.get())}
+            |    val igdbClientId: String? = ${lit(igdb.get())}
+            |}
+            |""".trimMargin(),
+        )
+    }
+}
+kotlin.sourceSets.commonMain { kotlin.srcDir(generateBuiltInKeys) }
+
 sqldelight {
     databases {
         create("YearbookDatabase") {

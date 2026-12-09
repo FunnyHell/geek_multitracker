@@ -47,6 +47,15 @@ class SteamWebApi(private val http: HttpClient, private val apiKey: () -> String
         )
     }
 
+    /** Ссылка вида steamcommunity.com/id/<имя> → SteamID64. */
+    suspend fun resolveVanity(name: String): String? {
+        val root = http.get("$BASE/ISteamUser/ResolveVanityURL/v1/") {
+            parameter("key", apiKey())
+            parameter("vanityurl", name)
+        }.jsonOrThrow("Steam")
+        return root["response"]["steamid"].str
+    }
+
     /** Жанры и год для обогащения каталога (Store API без ключа, мягкий лимит ~200 запросов за 5 минут). */
     suspend fun storeDetails(appId: Long): Pair<List<String>, Int?> {
         val root = http.get("https://store.steampowered.com/api/appdetails") {

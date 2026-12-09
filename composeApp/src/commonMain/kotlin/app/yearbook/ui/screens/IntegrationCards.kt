@@ -1,0 +1,215 @@
+package app.yearbook.ui.screens
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import app.yearbook.BuiltInKeys
+import app.yearbook.Settings
+import app.yearbook.ui.AppViewModel
+import app.yearbook.ui.EmptyHint
+import app.yearbook.ui.SectionCard
+import kotlinx.coroutines.launch
+
+/** Redirect URI, которые нужно один раз вписать в приложение у Spotify/MAL: ПК и Android. */
+private fun redirects(provider: String) = listOf(
+    "http://127.0.0.1:43123/callback/$provider",
+    "yearbook://oauth/$provider",
+)
+
+/** Сообщение карточки: результат действия показывается рядом с кнопкой, а не вверху длинного экрана. */
+@Composable
+private fun rememberRunner(): Pair<String?, (suspend () -> String) -> Unit> {
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    val run: (suspend () -> String) -> Unit = { block ->
+        scope.launch { message = "…"; message = runCatching { block() }.getOrElse { "Ошибка: ${it.message}" } }
+    }
+    return message to run
+}
+
+@Composable
+private fun Step(n: Int, text: String) {
+    Text("$n. $text", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+}
+
+@Composable
+private fun Status(message: String?) {
+    message?.let { Text(it, color = if (it.startsWith("Ошибка")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
+}
+
+@Composable
+private fun LinkButton(vm: AppViewModel, text: String, url: String) {
+    OutlinedButton(onClick = { vm.platform.openUrl(url) }) { Text("$text ↗") }
+}
+
+@Composable
+private fun CopyLine(vm: AppViewModel, value: String) {
+    var copied by remember(value) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(value, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = { vm.platform.copyToClipboard(value); copied = true }) { Text(if (copied) "Скопировано" else "Копировать") }
+    }
+}
+
+@Composable
+fun SteamCard(vm: AppViewModel) {
+    val (message, run) = rememberRunner()
+    var current by remember { mutableStateOf(vm.setting(Settings.STEAM_ID)) }
+    var hasKey by remember { mutableStateOf(vm.hasSecret(Settings.SECRET_STEAM_KEY)) }
+    var profile by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+
+    SectionCard("Steam") {
+        Text(
+            when {
+                current != null && hasKey -> "Подключён: профиль $current"
+                else -> "Нужны две вещи: ваш профиль и личный ключ Web API (бесплатно, 1 минута)."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        Step(1, "Профиль" + (current?.let { " — $it" } ?: ""))
+        if (vm.platform.isDesktop) {
+            Button(onClick = { run { vm.detectSteamProfile().also { current = it }.let { "Найден профиль $it" } } }) {
+                Text("Найти в установленном Steam")
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                profile, { profile = it }, singleLine = true, modifier = Modifier.weight(1f),
+                label = { Text("…или ссылка на профиль Steam") },
+                placeholder = { Text("https://steamcommunity.com/profiles/7656…") },
+            )
+            TextButton(enabled = profile.isNotBlank(), onClick = {
+                run { vm.applySteamProfile(profile).also { current = it; profile = "" }.let { "Профиль сохранён: $it" } }
+            }) { Text("Сохранить") }
+        }
+
+        Step(2, "Ключ Web API" + if (hasKey) " — сохранён" else "")
+        EmptyHint("На странице ключа в поле «Domain» впишите что угодно, например localhost, и скопируйте ключ сюда.")
+        LinkButton(vm, "Получить ключ", "https://steamcommunity.com/dev/apikey")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                key, { key = it }, singleLine = true, modifier = Modifier.weight(1f),
+                label = { Text(if (hasKey) "Заменить ключ" else "Ключ Web API") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            )
+            TextButton(enabled = key.isNotBlank(), onClick = {
+                vm.saveSecret(Settings.SECRET_STEAM_KEY, key); key = ""; hasKey = true
+            }) { Text("Сохранить") }
+        }
+
+        Step(3, "Чтобы видеть текущую игру, откройте «Игровую информацию»")
+        LinkButton(vm, "Настройки приватности Steam", "https://steamcommunity.com/my/edit/settings")
+        Status(message)
+    }
+}
+
+/**
+ * Spotify и MyAnimeList: вход через браузер (OAuth PKCE). Нужен Client ID приложения, зарегистрированного
+ * у сервиса. Если он вшит в сборку ([BuiltInKeys]), пользователю остаётся одна кнопка «Войти».
+ */
+@Composable
+fun OAuthCard(
+    vm: AppViewModel,
+    title: String,
+    provider: String,
+    clientIdKey: String,
+    builtIn: String?,
+    registerUrl: String,
+    registerSteps: List<String>,
+) {
+    val (message, run) = rememberRunner()
+    var ownId by remember { mutableStateOf(vm.setting(clientIdKey).orEmpty()) }
+    var showOwn by remember { mutableStateOf(false) }
+    val ready = ownId.isNotBlank() || builtIn != null
+
+    SectionCard(title) {
+        if (ready) {
+            Button(onClick = {
+                run { vm.platform.login(provider).getOrThrow(); vm.platform.reloadCollectors(); "$title подключён" }
+            }) { Text("Войти в $title") }
+            EmptyHint("Откроется браузер: войдите и разрешите доступ — окно можно будет закрыть.")
+        } else {
+            EmptyHint("Один раз зарегистрируйте своё приложение у $title — это бесплатно. Потом здесь останется только кнопка «Войти».")
+        }
+
+        if (!ready || showOwn) {
+            Step(1, "Создайте приложение")
+            LinkButton(vm, "Открыть $title для разработчиков", registerUrl)
+            registerSteps.forEach { EmptyHint("• $it") }
+            Step(2, "Добавьте оба адреса перенаправления (Redirect URI)")
+            redirects(provider).forEach { CopyLine(vm, it) }
+            Step(3, "Скопируйте Client ID сюда")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                var draft by remember { mutableStateOf(ownId) }
+                OutlinedTextField(draft, { draft = it }, label = { Text("Client ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    vm.saveSetting(clientIdKey, draft); ownId = draft.trim(); vm.platform.reloadCollectors()
+                }) { Text("Сохранить") }
+            }
+        } else if (builtIn != null || ownId.isNotBlank()) {
+            TextButton(onClick = { showOwn = true }) { Text("Использовать свой Client ID") }
+        }
+        Status(message)
+    }
+}
+
+@Composable
+fun SpotifyCard(vm: AppViewModel) = OAuthCard(
+    vm, "Spotify", "spotify", Settings.SPOTIFY_CLIENT_ID, BuiltInKeys.spotifyClientId,
+    "https://developer.spotify.com/dashboard",
+    listOf(
+        "Create app → любое имя и описание",
+        "В «Which API/SDKs» отметьте Web API",
+        "Spotify разрешает API только аккаунтам с Premium",
+    ),
+)
+
+@Composable
+fun MalCard(vm: AppViewModel) = OAuthCard(
+    vm, "MyAnimeList", "mal", Settings.MAL_CLIENT_ID, BuiltInKeys.malClientId,
+    "https://myanimelist.net/apiconfig/create",
+    listOf(
+        "App Type — other",
+        "Homepage URL — любой, например https://localhost",
+        "Остальные поля — произвольно",
+    ),
+)
+
+/** Жанры и обложки игр вне Steam. Необязательно, поэтому свёрнуто. */
+@Composable
+fun MetadataCard(vm: AppViewModel, secretField: @Composable (key: String, label: String) -> Unit, settingField: @Composable (key: String, label: String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SectionCard("Обложки и жанры игр (необязательно)") {
+        EmptyHint("Для игр вне Steam: HoYoverse, эмуляторы, standalone. Без ключей всё работает, просто без обложек.")
+        if (!open) {
+            TextButton(onClick = { open = true }) { Text("Настроить") }
+            return@SectionCard
+        }
+        Step(1, "RAWG — проще всего: один ключ")
+        LinkButton(vm, "Получить ключ RAWG", "https://rawg.io/apidocs")
+        secretField(Settings.SECRET_RAWG, "RAWG API key")
+        Step(2, "или IGDB — через приложение Twitch")
+        LinkButton(vm, "Консоль Twitch", "https://dev.twitch.tv/console/apps")
+        EmptyHint("• Register Your Application → OAuth Redirect URL: http://localhost, Category: Application Integration")
+        EmptyHint("• Client Type: Confidential → New Secret")
+        if (BuiltInKeys.igdbClientId == null) settingField(Settings.IGDB_CLIENT_ID, "IGDB Client ID")
+        secretField(Settings.SECRET_IGDB, "IGDB Client Secret")
+    }
+}
+

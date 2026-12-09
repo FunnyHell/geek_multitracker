@@ -58,11 +58,26 @@ kotlin {
     }
 }
 
+// Нативный демон едет внутри дистрибутива UI (app/resources): UI запускает его, демон — UI.
+val hostIsWindows = System.getProperty("os.name").lowercase().contains("win")
+val daemonLinkTask = if (hostIsWindows) ":desktopDaemon:linkReleaseExecutableMingwX64" else ":desktopDaemon:linkReleaseExecutableLinuxX64"
+val daemonBinDir = rootProject.layout.projectDirectory.dir(
+    if (hostIsWindows) "desktopDaemon/build/bin/mingwX64/releaseExecutable" else "desktopDaemon/build/bin/linuxX64/releaseExecutable",
+)
+val daemonResources = layout.buildDirectory.dir("daemonResources")
+val bundleDaemon by tasks.registering(Sync::class) {
+    dependsOn(daemonLinkTask)
+    from(daemonBinDir) { include("yearbook-daemon*") ; exclude("*.pdb") }
+    into(daemonResources.map { it.dir(if (hostIsWindows) "windows" else "linux") })
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(bundleDaemon) }
+
 compose.desktop {
     application {
         mainClass = "app.yearbook.ui.desktop.MainKt"
         jvmArgs += listOf("-XX:+UseSerialGC", "-XX:MaxRAMPercentage=25", "-Xss512k", "-XX:TieredStopAtLevel=1")
         nativeDistributions {
+            appResourcesRootDir.set(daemonResources)
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             packageName = "yearbook-ui"
             packageVersion = "1.0.0"

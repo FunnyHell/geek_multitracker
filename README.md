@@ -16,26 +16,42 @@
 
 ## Сборка
 
-Требования: JDK 21, Android SDK (compileSdk 37.1). Для Linux-демона нужны заголовки libdbus (`libdbus-1-dev` / `dbus-devel`).
+Требования: JDK 17+ (для relay-сервера Gradle сам скачает JDK 21), Android SDK с platform `android-37.1`
+(путь — в `local.properties`: `sdk.dir=...`). Для Linux-демона нужны заголовки libdbus (`libdbus-1-dev` / `dbus-devel`).
+Kotlin/Native-тулчейн Gradle скачивает сам при первой сборке демона.
 
 ```bash
-./gradlew :shared:allTests                     # тесты ядра
-./gradlew :composeApp:run                      # десктопный UI (JVM)
-./gradlew :composeApp:packageDistributionForCurrentOS
-./gradlew :desktopDaemon:linkReleaseExecutableLinuxX64   # или ...MingwX64 на Windows
-./gradlew :androidApp:assembleDebug
+./gradlew :shared:desktopTest                  # тесты ядра (JVM + настоящий SQLite)
+./gradlew :composeApp:createDistributable      # UI + вшитый демон → composeApp/build/compose/binaries/main/app/yearbook-ui
+./gradlew :composeApp:packageDistributionForCurrentOS   # установщик (MSI / DEB / RPM)
+./gradlew :androidApp:assembleDebug            # APK → androidApp/build/outputs/apk/debug
 ./gradlew :relayServer:run                     # RELAY_PORT, RELAY_DATA, RELAY_RETENTION_DAYS
 ```
 
-Демон и UI ищут друг друга через каталог данных: `%LOCALAPPDATA%\Yearbook` или `$XDG_DATA_HOME/yearbook`. Исполняемый файл демона кладётся рядом с лаунчером UI (`yearbook-ui`). Можно и явно указать путь свойством `-Dyearbook.daemon=…`.
+Запуск на ПК — `yearbook-ui(.exe)` из дистрибутива: он сам поднимает фоновый демон (лежит в `app/resources`),
+демон прописывает себя в автозапуск и живёт в трее. Каталог данных: `%LOCALAPPDATA%\Yearbook` или `$XDG_DATA_HOME/yearbook`.
+На Windows SQLite вкомпилирован в демон статически (амальгамация в `desktopDaemon/src/nativeInterop/sqlite`).
+
+### Встроенные Client ID (чтобы пользователю оставалась кнопка «Войти»)
+
+Spotify и MyAnimeList пускают только зарегистрированные приложения. Зарегистрируйте их один раз (шаги и Redirect URI
+есть прямо в «Настройках») и впишите публичные Client ID в `local.properties` — они вшиваются в сборку:
+
+```properties
+yearbook.spotify.clientId=...
+yearbook.mal.clientId=...
+```
+
+То же через переменные окружения `YEARBOOK_SPOTIFY_CLIENT_ID`, `YEARBOOK_MAL_CLIENT_ID`. Это не секреты (PKCE, без client secret).
+Client ID, введённый в «Настройках», важнее встроенного.
 
 ## Настройка источников
 
 | Источник | Что нужно |
 |---|---|
-| Steam | SteamID64 и ключ Web API (steamcommunity.com/dev/apikey). Для точных сессий в приватности профиля открыть «Игровую информацию» |
-| Spotify | Приложение на developer.spotify.com (Development Mode требует Premium). Redirect URI: `http://127.0.0.1:43123/callback/spotify` и `yearbook://oauth/spotify` |
-| MyAnimeList | Client ID на myanimelist.net/apiconfig. Redirect URI: `http://127.0.0.1:43123/callback/mal` и `yearbook://oauth/mal` |
+| Steam | Профиль (кнопка «Найти в установленном Steam» или ссылка на профиль) и личный ключ Web API — кнопка «Получить ключ» |
+| Spotify | Встроенный или свой Client ID, затем «Войти». Development Mode Spotify требует Premium |
+| MyAnimeList | Встроенный или свой Client ID, затем «Войти» |
 | IGDB / RAWG | Необязательно: жанры и обложки для игр вне Steam |
 | Linux, окна и фокус | Одна из утилит: `hyprctl`, `swaymsg`, `wmctrl` + `xprop` (X11), расширение GNOME «Window Calls», `kdotool` (KDE Wayland). Для простоя на X11 — `xprintidle` |
 

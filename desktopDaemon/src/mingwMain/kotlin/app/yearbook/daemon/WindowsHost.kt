@@ -132,8 +132,8 @@ class WindowsHost : NativeHost {
     override fun launchUi() {
         val pid = readFile("$dataDir\\ui.pid")?.trim()?.toLongOrNull()
         if (pid != null && isProcessAlive(pid)) return
-        // Рядом с демоном лежит лаунчер jpackage из сборки composeApp.
-        listOf("$exeDir\\yearbook-ui.exe", "$exeDir\\..\\yearbook-ui\\yearbook-ui.exe")
+        // Демон едет в <дистрибутив>\app\resources, лаунчер jpackage лежит в корне дистрибутива.
+        listOf("$exeDir\\..\\..\\yearbook-ui.exe", "$exeDir\\yearbook-ui.exe","$exeDir\\..\\yearbook-ui\\yearbook-ui.exe")
             .firstOrNull { Files.exists(it) }
             ?.let { ShellExecuteW(null, "open", it, null, exeDir, SW_SHOWNORMAL) }
     }

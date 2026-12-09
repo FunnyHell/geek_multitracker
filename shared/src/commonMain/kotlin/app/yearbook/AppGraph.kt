@@ -121,10 +121,10 @@ class AppGraph(
     fun funFacts(userJson: String?) = FunFactsEngine.load(userJson)
 
     fun spotifyProvider(): OAuthProvider? =
-        settings[Settings.SPOTIFY_CLIENT_ID]?.let { OAuthProvider.spotify(it, oauthRedirect("spotify")) }
+        (settings[Settings.SPOTIFY_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.spotifyClientId)?.let { OAuthProvider.spotify(it, oauthRedirect("spotify")) }
 
     fun malProvider(): OAuthProvider? =
-        settings[Settings.MAL_CLIENT_ID]?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
+        (settings[Settings.MAL_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.malClientId)?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
 
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 
@@ -142,7 +142,7 @@ class AppGraph(
             add(MalCollector(MalWebApi(http, t), ingest, sql))
         }
         val sources = buildList<GameMetadataSource> {
-            val igdbId = settings[Settings.IGDB_CLIENT_ID]
+            val igdbId = settings[Settings.IGDB_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.igdbClientId
             val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()
             if (igdbId != null && igdbSecret != null) add(IgdbSource(http, igdbId, igdbSecret, clock::nowMs))
             vault.load(Settings.SECRET_RAWG)?.decodeToString()?.let { add(RawgSource(http, it)) }
