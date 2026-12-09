@@ -31,5 +31,10 @@ class YouTubeParseTest {
         assertEquals(YtSource.YTM to "Song", BrowserTitles.parse("Song - YouTube Music"))
         assertNull(BrowserTitles.parse("YouTube - Google Chrome"))
         assertEquals(true, BrowserTitles.isBrowser("msedge.exe"))
+        assertEquals(YtSource.YTM to "AIZO", BrowserTitles.parse("AIZO | YouTube Music - Zen Browser"))
+        assertEquals(true, BrowserTitles.isBrowser("zen.exe"))
+        assertEquals(YtSource.YT to "A - B", BrowserTitles.parse("A - B - YouTube — Mozilla Firefox"))
+        assertNull(BrowserTitles.parse("YouTube Music - Zen Browser"))
+        assertNull(BrowserTitles.parse("Inbox - Gmail - Zen Browser"))
     }
 }

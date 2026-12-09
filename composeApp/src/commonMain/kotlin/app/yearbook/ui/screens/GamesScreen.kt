@@ -91,7 +91,10 @@ fun GamesScreen(vm: AppViewModel) {
                         )
                     } else PeriodBar(vm)
                     val gacha by vm.gachaEnabled.collectAsState()
-                    if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
+                    androidx.compose.foundation.layout.Row {
+                        TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Deadlock) }) { Text("Deadlock: статистика →") }
+                        if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
+                    }
                     ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти игру", modifier = Modifier.padding(vertical = 4.dp))
                     if (games.isEmpty()) EmptyHint(if (showAllTime) "Игр пока нет. Подключите Steam в настройках." else "За этот период игр не найдено.")
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {

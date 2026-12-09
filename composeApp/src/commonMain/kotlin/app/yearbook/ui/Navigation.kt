@@ -20,6 +20,8 @@ sealed interface Entity {
     data class Movie(val tmdbId: Long, val tv: Boolean) : Entity
     /** Крутки HoYoverse (на телефоне открываются страницей из «Игр»). */
     data object Gacha : Entity
+    /** Статистика Deadlock. */
+    data object Deadlock : Entity
     /** Страница общего поиска. */
     data class Search(val query: String = "") : Entity
 }

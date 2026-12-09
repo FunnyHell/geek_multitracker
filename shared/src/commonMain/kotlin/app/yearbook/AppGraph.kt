@@ -68,6 +68,8 @@ class Settings(private val sql: SqlPort) {
 
     companion object {
         const val STEAM_ID = "steam.id"
+        /** Номер аккаунта Steam (32-битный) для статистики Deadlock, если отличается от подключённого Steam. */
+        const val DEADLOCK_ACCOUNT = "deadlock.account"
         const val SPOTIFY_CLIENT_ID = "spotify.clientId"
         const val MAL_CLIENT_ID = "mal.clientId"
         const val IGDB_CLIENT_ID = "igdb.clientId"
@@ -166,6 +168,7 @@ class AppGraph(
 
     /** Кэш ответов внешних каталогов (общий для всех страниц). */
     val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }
+    val deadlock by lazy { app.yearbook.collector.deadlock.Deadlock(http, metaCache) }
     val shikimori by lazy { app.yearbook.collector.mal.Shikimori(http, metaCache) }
     val music by lazy { app.yearbook.collector.music.MusicCatalog(http, metaCache) }
 

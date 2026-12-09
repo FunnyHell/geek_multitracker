@@ -110,18 +110,22 @@ class PlaybackTracker(private val store: YouTubeStore, private val origin: Strin
 
 /** Заголовки окон браузеров на ПК: «Название - YouTube», «Трек - YouTube Music», «(3) Название - YouTube». */
 object BrowserTitles {
-    private val BROWSERS = setOf("chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "browser", "yandex", "chromium", "librewolf", "floorp", "arc", "thorium")
+    private val BROWSERS = setOf(
+        "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "browser", "yandex", "chromium", "librewolf",
+        "floorp", "arc", "thorium", "zen", "waterfox", "mercury", "palemoon", "seamonkey", "iridium", "ungoogled-chromium",
+    )
     private val COUNTER = Regex("""^\(\d+\)\s*""")
-    private val BROWSER_SUFFIX = Regex("""\s+[-—–]\s+(Google Chrome|Microsoft​? Edge|Mozilla Firefox|Opera|Brave|Vivaldi|Яндекс Браузер|Yandex Browser|Chromium)$""")
+    /** «Трек | YouTube Music», «Ролик - YouTube», дальше — необязательное « - Имя браузера» (любого). */
+    private val TITLE = Regex("""^(.+?)\s+[-|—–•]\s+YouTube( Music)?(?:\s+[-—–]\s+[^|]+)?$""")
 
-    fun isBrowser(process: String) = process.lowercase().removeSuffix(".exe") in BROWSERS
+    fun isBrowser(process: String): Boolean {
+        val p = process.lowercase().removeSuffix(".exe")
+        return p in BROWSERS || "browser" in p
+    }
 
     fun parse(windowTitle: String): Pair<YtSource, String>? {
-        val t = BROWSER_SUFFIX.replace(windowTitle.trim(), "").replace(COUNTER, "")
-        return when {
-            t.endsWith(" - YouTube Music") -> YtSource.YTM to t.removeSuffix(" - YouTube Music")
-            t.endsWith(" - YouTube") -> YtSource.YT to t.removeSuffix(" - YouTube")
-            else -> null
-        }?.takeIf { it.second.isNotBlank() }
+        val m = TITLE.matchEntire(windowTitle.trim()) ?: return null
+        val name = m.groupValues[1].replace(COUNTER, "").trim().takeIf { it.isNotBlank() } ?: return null
+        return (if (m.groupValues[2].isNotEmpty()) YtSource.YTM else YtSource.YT) to name
     }
 }
