@@ -1,0 +1,184 @@
+package app.yearbook.ui.desktop
+
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import app.yearbook.AppGraph
+import app.yearbook.DeviceProfile
+import app.yearbook.SystemClock
+import app.yearbook.auth.CredentialVault
+import app.yearbook.collector.CollectorStatus
+import app.yearbook.db.CrossProcessChangeWatcher
+import app.yearbook.db.DriverFactory
+import app.yearbook.habits.RunningTimer
+import app.yearbook.sync.DeviceRegistry
+import app.yearbook.ui.AppViewModel
+import app.yearbook.ui.Platform
+import app.yearbook.ui.YearbookApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.io.File
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+
+/** Каталог данных, общий с демоном. */
+object DataDir {
+    val path: File by lazy {
+        val os = System.getProperty("os.name").lowercase()
+        val base = when {
+            os.contains("win") -> File(System.getenv("LOCALAPPDATA") ?: (System.getProperty("user.home") + "\\AppData\\Local"), "Yearbook")
+            else -> File(System.getenv("XDG_DATA_HOME") ?: (System.getProperty("user.home") + "/.local/share"), "yearbook")
+        }
+        base.apply { mkdirs() }
+    }
+}
+
+/**
+ * Клиент локального API демона. Порт и токен демон пишет в `daemon.lock` при старте.
+ * Секреты хранит только демон (DPAPI / файл 0600): UI-процесс читает и пишет их через него.
+ */
+class DaemonClient(private val dataDir: File) {
+    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
+
+    private fun endpoint(): Pair<Int, String>? {
+        val lock = File(dataDir, "daemon.lock").takeIf { it.exists() } ?: return null
+        val parts = lock.readText().trim().split(' ')
+        return parts.getOrNull(1)?.toIntOrNull()?.let { it to parts.getOrElse(2) { "" } }
+    }
+
+    val available: Boolean get() = endpoint() != null && runCatching { call("GET", "/ping").first == 200 }.getOrDefault(false)
+
+    fun call(method: String, path: String, body: ByteArray? = null, timeout: Duration = Duration.ofSeconds(10)): Pair<Int, ByteArray> {
+        val (port, token) = endpoint() ?: return 503 to "Демон не запущен".toByteArray()
+        val req = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
+            .header("X-Yearbook-Token", token)
+            .timeout(timeout)
+            .method(method, body?.let { HttpRequest.BodyPublishers.ofByteArray(it) } ?: HttpRequest.BodyPublishers.noBody())
+            .build()
+        val resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray())
+        return resp.statusCode() to resp.body()
+    }
+
+    fun text(method: String, path: String, body: String? = null, timeout: Duration = Duration.ofSeconds(10)): String {
+        val (code, bytes) = call(method, path, body?.toByteArray(), timeout)
+        val text = bytes.decodeToString()
+        if (code !in 200..299) throw IllegalStateException(text.ifBlank { "HTTP $code" })
+        return text
+    }
+}
+
+class DaemonVault(private val daemon: DaemonClient) : CredentialVault {
+    private fun key(k: String) = URLEncoder.encode(k, Charsets.UTF_8)
+    override fun load(key: String): ByteArray? = daemon.call("GET", "/vault/${key(key)}").let { (c, b) -> if (c == 200) b else null }
+    override fun save(key: String, value: ByteArray) { daemon.call("PUT", "/vault/${key(key)}", value) }
+    override fun delete(key: String) { daemon.call("DELETE", "/vault/${key(key)}") }
+}
+
+class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) : Platform {
+    override val isDesktop = true
+    private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
+    override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                status.value = runCatching { parseStatus(daemon.text("GET", "/status")) }.getOrDefault(emptyMap())
+                delay(5_000)
+            }
+        }
+    }
+
+    private fun parseStatus(text: String) = text.lines().filter { it.isNotBlank() }.associate { line ->
+        val p = line.split('\t')
+        p[0] to CollectorStatus(p[0], p.getOrNull(1)?.toLongOrNull(), p.getOrNull(2)?.ifBlank { null }, p.getOrNull(3) == "1", p.getOrNull(4) == "1")
+    }
+
+    override fun openUrl(url: String) { runCatching { Desktop.getDesktop().browse(URI(url)) } }
+    override fun copyToClipboard(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+
+    override suspend fun login(provider: String): Result<Unit> = withContext(Dispatchers.IO) {
+        // Демон открывает браузер и ждёт redirect на свой loopback; таймаут — время на ввод пароля.
+        runCatching { daemon.text("POST", "/login/$provider", timeout = Duration.ofMinutes(5)); Unit }
+    }
+
+    override fun onTimersChanged(running: List<RunningTimer>) { runCatching { daemon.call("POST", "/timers") } }
+    override val hasUsageAccess = true
+    override fun requestUsageAccess() = Unit
+    override suspend fun syncNow(): String = withContext(Dispatchers.IO) { daemon.text("POST", "/sync", timeout = Duration.ofMinutes(2)) }
+    override suspend fun pairingLink(): String? = withContext(Dispatchers.IO) { runCatching { daemon.text("GET", "/pairing") }.getOrNull() }
+    override suspend fun pairWith(uri: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { daemon.text("POST", "/pair", uri, timeout = Duration.ofMinutes(2)) }
+    }
+    override fun userFunFactsJson(): String? = File(DataDir.path, "equivalents.json").takeIf { it.exists() }?.readText()
+    override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
+}
+
+fun main() {
+    val dataDir = DataDir.path
+    // PID окна: демон по нему понимает, что UI уже открыт, и не запускает второй экземпляр.
+    File(dataDir, "ui.pid").apply { writeText(ProcessHandle.current().pid().toString()); deleteOnExit() }
+    val daemon = DaemonClient(dataDir)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    if (!daemon.available) DaemonLauncher.start()
+
+    val driver = DriverFactory(dataDir).createDriver()
+    val graph = AppGraph(
+        driver = driver,
+        clock = SystemClock,
+        vault = DaemonVault(daemon),
+        profile = DeviceProfile(
+            name = System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME") ?: "ПК",
+            platform = System.getProperty("os.name"),
+            formFactor = "desktop",
+            leasePriority = DeviceRegistry.PRIORITY_DESKTOP,
+        ),
+        oauthRedirect = { "http://127.0.0.1:43123/callback/$it" },
+    )
+    scope.launch(Dispatchers.IO) { CrossProcessChangeWatcher(graph.sql, driver).run() }
+    val vm = AppViewModel(graph, DesktopPlatform(daemon, scope))
+
+    application {
+        val state = rememberWindowState(size = DpSize(1280.dp, 820.dp))
+        Window(
+            // Закрытие окна завершает UI-процесс целиком — память возвращается ОС; в фоне остаётся демон.
+            onCloseRequest = { driver.close(); exitApplication() },
+            state = state,
+            title = "Yearbook",
+        ) {
+            window.minimumSize = java.awt.Dimension(380, 560)
+            YearbookApp(vm)
+        }
+    }
+}
+
+/** Запуск демона, если UI открыли напрямую (без трея): исполняемый файл лежит рядом или указан свойством. */
+object DaemonLauncher {
+    fun start() {
+        val explicit = System.getProperty("yearbook.daemon")?.let(::File)
+        val exeName = if (System.getProperty("os.name").lowercase().contains("win")) "yearbook-daemon.exe" else "yearbook-daemon"
+        val candidates = listOfNotNull(
+            explicit,
+            File(System.getProperty("compose.application.resources.dir") ?: ".", exeName),
+            File(File(System.getProperty("java.home")).parentFile?.parentFile, exeName),
+        )
+        val exe = candidates.firstOrNull { it.canExecute() } ?: return
+        ProcessBuilder(exe.absolutePath, "--background").inheritIO().start()
+        repeat(30) { if (File(DataDir.path, "daemon.lock").exists()) return; Thread.sleep(100) }
+    }
+}

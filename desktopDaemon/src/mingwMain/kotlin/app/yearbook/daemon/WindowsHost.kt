@@ -1,0 +1,364 @@
+package app.yearbook.daemon
+
+import app.yearbook.auth.CredentialVault
+import app.yearbook.collector.process.AcfParser
+import app.yearbook.collector.process.ProcessProbe
+import app.yearbook.collector.process.ProcessSnapshot
+import app.yearbook.collector.process.RunningProcess
+import app.yearbook.collector.process.SteamInstall
+import app.yearbook.collector.process.WindowInfo
+import app.yearbook.daemon.win.CRYPTPROTECT_UI_FORBIDDEN
+import app.yearbook.daemon.win.CryptProtectData
+import app.yearbook.daemon.win.CryptUnprotectData
+import app.yearbook.daemon.win.DATA_BLOB
+import app.yearbook.daemon.win.NIF_ICON
+import app.yearbook.daemon.win.NIF_MESSAGE
+import app.yearbook.daemon.win.NIF_TIP
+import app.yearbook.daemon.win.NIM_ADD
+import app.yearbook.daemon.win.NIM_DELETE
+import app.yearbook.daemon.win.NIM_MODIFY
+import app.yearbook.daemon.win.NOTIFYICONDATAW
+import app.yearbook.daemon.win.PROCESSENTRY32W
+import app.yearbook.daemon.win.Process32FirstW
+import app.yearbook.daemon.win.Process32NextW
+import app.yearbook.daemon.win.ShellExecuteW
+import app.yearbook.daemon.win.Shell_NotifyIconW
+import app.yearbook.daemon.win.TH32CS_SNAPPROCESS
+import app.yearbook.daemon.win.CreateToolhelp32Snapshot
+import kotlinx.cinterop.CPointed
+import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.toCPointer
+import kotlinx.cinterop.StableRef
+import kotlinx.cinterop.UShortVar
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.sizeOf
+import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
+import kotlinx.cinterop.wcstr
+import platform.windows.AppendMenuW
+import platform.windows.BOOL
+import platform.windows.CloseHandle
+import platform.windows.CreatePopupMenu
+import platform.windows.CreateWindowExW
+import platform.windows.DefWindowProcW
+import platform.windows.DestroyMenu
+import platform.windows.DispatchMessageW
+import platform.windows.DWORDVar
+import platform.windows.EnumWindows
+import platform.windows.GetComputerNameW
+import platform.windows.GetCurrentProcessId
+import platform.windows.GetCursorPos
+import platform.windows.GetExitCodeProcess
+import platform.windows.GetForegroundWindow
+import platform.windows.GetLastInputInfo
+import platform.windows.GetMessageW
+import platform.windows.GetModuleFileNameW
+import platform.windows.GetTickCount
+import platform.windows.GetWindowTextLengthW
+import platform.windows.GetWindowTextW
+import platform.windows.GetWindowThreadProcessId
+import platform.windows.HKEY_CURRENT_USER
+import platform.windows.HWND
+import platform.windows.INVALID_HANDLE_VALUE
+import platform.windows.IsWindowVisible
+import platform.windows.LASTINPUTINFO
+import platform.windows.LPARAM
+import platform.windows.LRESULT
+import platform.windows.LoadIconW
+import platform.windows.LocalFree
+import platform.windows.MAX_PATH
+import platform.windows.MF_SEPARATOR
+import platform.windows.MF_STRING
+import platform.windows.MSG
+import platform.windows.OpenProcess
+import platform.windows.POINT
+import platform.windows.PROCESS_QUERY_LIMITED_INFORMATION
+import platform.windows.PostMessageW
+import platform.windows.PostQuitMessage
+import platform.windows.QueryFullProcessImageNameW
+import platform.windows.REG_SZ
+import platform.windows.RegDeleteKeyValueW
+import platform.windows.RegSetKeyValueW
+import platform.windows.RegisterClassW
+import platform.windows.SW_SHOWNORMAL
+import platform.windows.SetForegroundWindow
+import platform.windows.TPM_RETURNCMD
+import platform.windows.TPM_RIGHTBUTTON
+import platform.windows.TRUE
+import platform.windows.TrackPopupMenu
+import platform.windows.TranslateMessage
+import platform.windows.UINT
+import platform.windows.WM_APP
+import platform.windows.WM_CLOSE
+import platform.windows.WM_LBUTTONDBLCLK
+import platform.windows.WM_RBUTTONUP
+import platform.windows.WNDCLASSW
+import platform.windows.WPARAM
+import platform.posix.getenv
+
+actual fun createNativeHost(): NativeHost = WindowsHost()
+
+/** Win32: Toolhelp32 + EnumWindows, DPAPI, значок через Shell_NotifyIconW, автозапуск через HKCU\…\Run. */
+class WindowsHost : NativeHost {
+
+    override val dataDir: String = (getenv("LOCALAPPDATA")?.toKString() ?: "C:\\Users\\Public") + "\\Yearbook"
+
+    private val exePath: String = memScoped {
+        val buf = allocArray<UShortVar>(MAX_PATH * 2)
+        GetModuleFileNameW(null, buf, (MAX_PATH * 2).convert())
+        buf.toKString()
+    }
+    private val exeDir = exePath.substringBeforeLast('\\')
+
+    override val processProbe: ProcessProbe = WinProcessProbe()
+
+    override fun vault(): CredentialVault = FileVault("$dataDir\\vault", ::dpapiProtect, ::dpapiUnprotect)
+
+    override fun openUrl(url: String) {
+        ShellExecuteW(null, "open", url, null, null, SW_SHOWNORMAL)
+    }
+
+    override fun launchUi() {
+        val pid = readFile("$dataDir\\ui.pid")?.trim()?.toLongOrNull()
+        if (pid != null && isProcessAlive(pid)) return
+        // Рядом с демоном лежит лаунчер jpackage из сборки composeApp.
+        listOf("$exeDir\\yearbook-ui.exe", "$exeDir\\..\\yearbook-ui\\yearbook-ui.exe")
+            .firstOrNull { Files.exists(it) }
+            ?.let { ShellExecuteW(null, "open", it, null, exeDir, SW_SHOWNORMAL) }
+    }
+
+    override fun setAutostart(enabled: Boolean) {
+        val runKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        if (!enabled) { RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, "Yearbook"); return }
+        val value = "\"$exePath\" --background"
+        memScoped {
+            val w = value.wcstr
+            RegSetKeyValueW(HKEY_CURRENT_USER, runKey, "Yearbook", REG_SZ.convert(), w.ptr, ((value.length + 1) * 2).convert())
+        }
+    }
+
+    override fun localIpv4(): String? = detectLocalIpv4()
+
+    override fun deviceName(): String = memScoped {
+        val buf = allocArray<UShortVar>(64)
+        val size = alloc<DWORDVar>().apply { value = 64u }
+        if (GetComputerNameW(buf, size.ptr) != 0) buf.toKString() else "Windows PC"
+    }
+
+    override fun osName(): String = "Windows"
+
+    override fun isProcessAlive(pid: Long): Boolean = memScoped {
+        val h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION.convert(), 0, pid.convert()) ?: return@memScoped false
+        val code = alloc<DWORDVar>()
+        val ok = GetExitCodeProcess(h, code.ptr) != 0 && code.value == STILL_ACTIVE
+        CloseHandle(h)
+        ok
+    }
+
+    override fun currentPid(): Long = GetCurrentProcessId().toLong()
+    override fun readFile(path: String) = Files.read(path)
+    override fun writeFile(path: String, text: String, private: Boolean) = Files.write(path, text)
+    override fun deleteFile(path: String) = Files.delete(path)
+
+    // ---------- Трей ----------
+
+    override fun runTray(state: () -> TrayState, onAction: (TrayAction) -> Unit) {
+        Tray.state = state
+        Tray.onAction = onAction
+        memScoped {
+            val cls = alloc<WNDCLASSW>()
+            cls.lpfnWndProc = staticCFunction(::trayWndProc)
+            cls.lpszClassName = "YearbookTray".wcstr.ptr
+            RegisterClassW(cls.ptr)
+            val hwnd = CreateWindowExW(0u, "YearbookTray", "Yearbook", 0u, 0, 0, 0, 0, HWND_MESSAGE, null, null, null) ?: return@memScoped
+            Tray.hwnd = hwnd
+            Tray.notify(NIM_ADD.convert())
+            val msg = alloc<MSG>()
+            while (GetMessageW(msg.ptr, null, 0u, 0u) > 0) {
+                TranslateMessage(msg.ptr)
+                DispatchMessageW(msg.ptr)
+            }
+        }
+    }
+
+    override fun updateTray() { Tray.hwnd?.let { PostMessageW(it, Tray.WM_REFRESH, 0u, 0) } }
+
+    override fun stopTray() { Tray.hwnd?.let { PostMessageW(it, WM_CLOSE.convert(), 0u, 0) } }
+
+    // ---------- DPAPI ----------
+
+    private fun dpapiProtect(data: ByteArray): ByteArray = dpapi(data, protect = true) ?: error("DPAPI: шифрование не удалось")
+    private fun dpapiUnprotect(data: ByteArray): ByteArray? = dpapi(data, protect = false)
+
+    private fun dpapi(data: ByteArray, protect: Boolean): ByteArray? = memScoped {
+        val input = alloc<DATA_BLOB>()
+        val output = alloc<DATA_BLOB>()
+        data.usePinned { pinned ->
+            input.cbData = data.size.convert()
+            input.pbData = pinned.addressOf(0).reinterpret<UByteVar>()
+            val ok = if (protect) CryptProtectData(input.ptr, null, null, null, null, CRYPTPROTECT_UI_FORBIDDEN.convert(), output.ptr)
+            else CryptUnprotectData(input.ptr, null, null, null, null, CRYPTPROTECT_UI_FORBIDDEN.convert(), output.ptr)
+            if (ok == 0) return@memScoped null
+        }
+        val bytes = output.pbData!!.readBytes(output.cbData.toInt())
+        LocalFree(output.pbData)
+        bytes
+    }
+}
+
+// Макросы с приведением типов cinterop не экспортирует — задаём значения явно.
+private const val STILL_ACTIVE: UInt = 259u
+private val HWND_MESSAGE: HWND? = (-3L).toCPointer()
+private val IDI_APPLICATION = 32512L.toCPointer<UShortVar>()
+
+/** Глобальное состояние трея: оконная процедура — C-функция без замыканий. */
+private object Tray {
+    var hwnd: HWND? = null
+    var state: () -> TrayState = { TrayState("Yearbook", false, 0) }
+    var onAction: (TrayAction) -> Unit = {}
+    val WM_TRAY: UINT = (WM_APP + 1).convert()
+    val WM_REFRESH: UINT = (WM_APP + 2).convert()
+
+    fun notify(op: UInt) = memScoped {
+        val nid = alloc<NOTIFYICONDATAW>()
+        nid.cbSize = sizeOf<NOTIFYICONDATAW>().convert()
+        nid.hWnd = hwnd
+        nid.uID = 1u
+        nid.uFlags = (NIF_ICON or NIF_MESSAGE or NIF_TIP).convert()
+        nid.uCallbackMessage = WM_TRAY
+        nid.hIcon = LoadIconW(null, IDI_APPLICATION)
+        val tip = state().tooltip.take(120)
+        for (i in tip.indices) nid.szTip[i] = tip[i].code.toUShort()
+        nid.szTip[tip.length] = 0u
+        Shell_NotifyIconW(op, nid.ptr)
+    }
+
+    fun showMenu() = memScoped {
+        val s = state()
+        val menu = CreatePopupMenu() ?: return@memScoped
+        AppendMenuW(menu, MF_STRING.convert(), 1uL, "Открыть Yearbook")
+        AppendMenuW(menu, MF_STRING.convert(), 2uL, "Синхронизировать сейчас")
+        AppendMenuW(menu, MF_STRING.convert(), 3uL, if (s.paused) "Возобновить отслеживание" else "Приостановить отслеживание")
+        if (s.runningTimers > 0) AppendMenuW(menu, MF_STRING.convert(), 4uL, "Остановить таймеры (${s.runningTimers})")
+        AppendMenuW(menu, MF_SEPARATOR.convert(), 0uL, null)
+        AppendMenuW(menu, MF_STRING.convert(), 5uL, "Выход")
+        val pt = alloc<POINT>()
+        GetCursorPos(pt.ptr)
+        SetForegroundWindow(hwnd)
+        val cmd = TrackPopupMenu(menu, (TPM_RETURNCMD or TPM_RIGHTBUTTON).convert(), pt.x, pt.y, 0, hwnd, null)
+        DestroyMenu(menu)
+        when (cmd) {
+            1 -> onAction(TrayAction.OPEN)
+            2 -> onAction(TrayAction.SYNC)
+            3 -> onAction(TrayAction.PAUSE_TOGGLE)
+            4 -> onAction(TrayAction.STOP_TIMERS)
+            5 -> onAction(TrayAction.QUIT)
+        }
+    }
+}
+
+private fun trayWndProc(hwnd: HWND?, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
+    when (msg) {
+        Tray.WM_TRAY -> when (lParam.toInt()) {
+            WM_LBUTTONDBLCLK -> Tray.onAction(TrayAction.OPEN)
+            WM_RBUTTONUP -> Tray.showMenu()
+        }
+        Tray.WM_REFRESH -> Tray.notify(NIM_MODIFY.convert())
+        WM_CLOSE.convert<UINT>() -> {
+            Tray.notify(NIM_DELETE.convert())
+            PostQuitMessage(0)
+            return 0
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam)
+}
+
+/** Снимок процессов и окон Win32. Путь к exe кэшируется по PID: OpenProcess на каждый процесс раз в 10 с не нужен. */
+class WinProcessProbe : ProcessProbe {
+    private val pathCache = HashMap<Long, String?>()
+    private var library: Map<String, SteamInstall>? = null
+    private var libraryAt = 0u
+
+    override fun snapshot(): ProcessSnapshot {
+        val processes = ArrayList<RunningProcess>()
+        val snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS.convert(), 0u)
+        if (snap != null && snap != INVALID_HANDLE_VALUE) memScoped {
+            val pe = alloc<PROCESSENTRY32W>()
+            pe.dwSize = sizeOf<PROCESSENTRY32W>().convert()
+            if (Process32FirstW(snap, pe.ptr) != 0) {
+                do {
+                    val pid = pe.th32ProcessID.toLong()
+                    if (pid != 0L) processes += RunningProcess(pid, pe.szExeFile.toKString(), pathCache.getOrPut(pid) { imagePath(pid) })
+                } while (Process32NextW(snap, pe.ptr) != 0)
+            }
+            CloseHandle(snap)
+        }
+        val alive = processes.mapTo(HashSet()) { it.pid }
+        pathCache.keys.retainAll(alive)
+
+        val windows = ArrayList<WindowInfo>()
+        val ref = StableRef.create(windows)
+        EnumWindows(staticCFunction(::enumWindow), ref.asCPointer().rawValue.toLong())
+        ref.dispose()
+
+        val fg = GetForegroundWindow()?.let { h -> memScoped { val p = alloc<DWORDVar>(); GetWindowThreadProcessId(h, p.ptr); p.value.toLong() } }
+        val idle = memScoped {
+            val lii = alloc<LASTINPUTINFO>()
+            lii.cbSize = sizeOf<LASTINPUTINFO>().convert()
+            if (GetLastInputInfo(lii.ptr) != 0) (GetTickCount() - lii.dwTime).toLong() else null
+        }
+        return ProcessSnapshot(processes, windows, fg, idle)
+    }
+
+    private fun imagePath(pid: Long): String? = memScoped {
+        val h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION.convert(), 0, pid.convert()) ?: return@memScoped null
+        val buf = allocArray<UShortVar>(1024)
+        val size = alloc<DWORDVar>().apply { value = 1024u }
+        val ok = QueryFullProcessImageNameW(h, 0u, buf, size.ptr) != 0
+        CloseHandle(h)
+        if (ok) buf.toKString() else null
+    }
+
+    /** Библиотеки Steam: steamapps/libraryfolders.vdf → appmanifest_*.acf. Перечитываются раз в 10 минут. */
+    override fun steamLibrary(): Map<String, SteamInstall> {
+        val now = GetTickCount()
+        library?.takeIf { now - libraryAt < 600_000u }?.let { return it }
+        val roots = listOf("C:\\Program Files (x86)\\Steam", "C:\\Program Files\\Steam")
+        val folders = roots.flatMap { r ->
+            listOf(r) + (Files.read("$r\\steamapps\\libraryfolders.vdf")?.let(AcfParser::libraryFolders).orEmpty())
+        }.distinct()
+        val map = HashMap<String, SteamInstall>()
+        for (f in folders) for (name in Files.list("$f\\steamapps")) {
+            if (!name.startsWith("appmanifest_")) continue
+            Files.read("$f\\steamapps\\$name")?.let(AcfParser::parse)?.let { map[it.installDir.lowercase()] = it }
+        }
+        library = map
+        libraryAt = now
+        return map
+    }
+}
+
+private fun enumWindow(hwnd: HWND?, lParam: LPARAM): BOOL {
+    if (hwnd == null || IsWindowVisible(hwnd) == 0) return TRUE
+    val len = GetWindowTextLengthW(hwnd)
+    if (len <= 0) return TRUE
+    val list = lParam.toCPointer<CPointed>()!!.asStableRef<ArrayList<WindowInfo>>().get()
+    memScoped {
+        val buf = allocArray<UShortVar>(len + 1)
+        GetWindowTextW(hwnd, buf, len + 1)
+        val pid = alloc<DWORDVar>()
+        GetWindowThreadProcessId(hwnd, pid.ptr)
+        list += WindowInfo(pid.value.toLong(), buf.toKString())
+    }
+    return TRUE
+}

@@ -1,0 +1,101 @@
+import app.yearbook.domain.MalListStatus;
+import app.yearbook.domain.MediaKind;
+import kotlin.Boolean;
+
+-- Синхронизируемая. Тайтл MAL. id = UUIDv5("mal-<kind>:<mal_id>").
+CREATE TABLE mal_media (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    kind TEXT AS MediaKind NOT NULL,
+    mal_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    title_en TEXT,
+    title_ja TEXT,
+    media_type TEXT,
+    num_episodes INTEGER,
+    num_chapters INTEGER,
+    num_volumes INTEGER,
+    average_episode_sec INTEGER,
+    image_url TEXT,
+    start_season TEXT,
+    UNIQUE (kind, mal_id)
+);
+
+-- id = UUIDv5("media-genre:<media_id>:<genre_id>").
+CREATE TABLE mal_media_genre (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    media_id TEXT NOT NULL REFERENCES mal_media(id),
+    genre_id TEXT NOT NULL REFERENCES genre(id),
+    UNIQUE (media_id, genre_id)
+);
+
+-- Синхронизируемая. Текущее состояние записи в списке. id = UUIDv5("mal-list:<account_id>:<media_id>").
+CREATE TABLE mal_list_entry (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    account_id TEXT NOT NULL REFERENCES integration_account(id),
+    media_id TEXT NOT NULL REFERENCES mal_media(id),
+    status TEXT AS MalListStatus NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    progress_episodes INTEGER NOT NULL DEFAULT 0,
+    progress_chapters INTEGER NOT NULL DEFAULT 0,
+    progress_volumes INTEGER NOT NULL DEFAULT 0,
+    is_repeating INTEGER AS Boolean NOT NULL DEFAULT 0,
+    start_date TEXT,
+    finish_date TEXT,
+    mal_updated_at INTEGER NOT NULL,
+    UNIQUE (account_id, media_id)
+);
+
+-- Синхронизируемая. Наблюдения записи списка — абсолютные значения на момент mal_updated_at.
+-- id = UUIDv5("mal-obs:<account_id>:<media_id>:<mal_updated_at>"): устройства, увидевшие одно и то же
+-- изменение, пишут одну строку. Дневные дельты прогресса считаются через LAG — результат сходится
+-- независимо от того, какое устройство и когда опрашивало API.
+-- is_baseline = 1 у наблюдений первого импорта аккаунта: прогресс, накопленный до установки приложения,
+-- не засчитывается как дельта (LAG по умолчанию берёт само значение, а не 0).
+CREATE TABLE mal_progress_observation (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    account_id TEXT NOT NULL REFERENCES integration_account(id),
+    media_id TEXT NOT NULL REFERENCES mal_media(id),
+    mal_updated_at INTEGER NOT NULL,
+    utc_offset_min INTEGER NOT NULL,
+    status TEXT AS MalListStatus NOT NULL,
+    score INTEGER NOT NULL,
+    progress_episodes INTEGER NOT NULL,
+    progress_chapters INTEGER NOT NULL,
+    progress_volumes INTEGER NOT NULL,
+    is_baseline INTEGER AS Boolean NOT NULL DEFAULT 0,
+    UNIQUE (account_id, media_id, mal_updated_at)
+);
+
+CREATE INDEX mal_obs_time ON mal_progress_observation(mal_updated_at);
+
+insertObservation:
+INSERT INTO mal_progress_observation(id, device_id, created_at, updated_at, is_deleted, account_id, media_id,
+                                     mal_updated_at, utc_offset_min, status, score,
+                                     progress_episodes, progress_chapters, progress_volumes, is_baseline)
+VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO NOTHING;
+
+progressDeltas:
+SELECT media_id, mal_updated_at, utc_offset_min, status,
+       progress_episodes - LAG(progress_episodes, 1, CASE WHEN is_baseline THEN progress_episodes ELSE 0 END) OVER w AS delta_episodes,
+       progress_chapters - LAG(progress_chapters, 1, CASE WHEN is_baseline THEN progress_chapters ELSE 0 END) OVER w AS delta_chapters,
+       progress_volumes - LAG(progress_volumes, 1, CASE WHEN is_baseline THEN progress_volumes ELSE 0 END) OVER w AS delta_volumes
+FROM mal_progress_observation
+WHERE is_deleted = 0 AND account_id = :accountId
+WINDOW w AS (PARTITION BY media_id ORDER BY mal_updated_at);

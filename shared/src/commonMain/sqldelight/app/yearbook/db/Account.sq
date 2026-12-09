@@ -1,0 +1,32 @@
+import app.yearbook.domain.Provider;
+import kotlin.Boolean;
+
+-- Синхронизируемая. Подключённые аккаунты внешних сервисов. id = UUIDv5("account:<provider>:<external_user_id>").
+CREATE TABLE integration_account (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    provider TEXT AS Provider NOT NULL,
+    external_user_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    avatar_url TEXT,
+    is_enabled INTEGER AS Boolean NOT NULL DEFAULT 1,
+    UNIQUE (provider, external_user_id)
+);
+
+-- LOCAL-ONLY. Токены и ключи. blob зашифрован ключом из ОС: DPAPI (Windows), libsecret (Linux), Android Keystore.
+-- Между устройствами не передаётся: на каждом устройстве вход выполняется отдельно.
+CREATE TABLE credential (
+    account_id TEXT NOT NULL PRIMARY KEY REFERENCES integration_account(id),
+    encrypted_blob BLOB NOT NULL,
+    access_expires_at INTEGER,
+    updated_at INTEGER NOT NULL
+);
+
+enabledAccounts:
+SELECT * FROM integration_account WHERE provider = ? AND is_enabled = 1 AND is_deleted = 0;
+
+credentialFor:
+SELECT * FROM credential WHERE account_id = ?;

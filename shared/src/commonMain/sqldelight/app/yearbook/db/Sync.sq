@@ -1,0 +1,135 @@
+-- Ядро синхронизации.
+-- Синхронизируемые таблицы (все, кроме помеченных LOCAL-ONLY) имеют единый набор служебных колонок:
+--   id          TEXT    UUIDv7 (локальные события) или UUIDv5 от естественного ключа (облачные данные)
+--   device_id   TEXT    устройство, создавшее запись
+--   created_at  INTEGER epoch ms UTC
+--   updated_at  INTEGER HLC (hybrid logical clock): (physical_ms << 16) | counter — порядок LWW
+--   is_deleted  INTEGER soft delete (tombstone)
+
+import kotlin.Boolean;
+
+-- LOCAL-ONLY. Журнал изменений: одна строка = полное состояние сущности после изменения.
+-- Ключ (origin_device_id, origin_seq) — основа вектора версий: у каждого устройства свой монотонный счётчик.
+CREATE TABLE change_log (
+    origin_device_id TEXT NOT NULL,
+    origin_seq INTEGER NOT NULL,
+    hlc INTEGER NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    payload BLOB NOT NULL,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (origin_device_id, origin_seq)
+) WITHOUT ROWID;
+
+CREATE INDEX change_log_entity ON change_log(entity, entity_id, hlc);
+
+-- LOCAL-ONLY. Ключ-значение для состояния этого устройства: собственный device_id, следующий seq, последний HLC.
+CREATE TABLE local_state (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- LOCAL-ONLY. Спаренные устройства и как до них достучаться.
+-- shared_secret — 32 байта, полученные при сопряжении (QR/код); из него выводятся ключи
+-- аутентификации (HMAC-SHA256) и шифрования кадров (ChaCha20-Poly1305).
+CREATE TABLE sync_peer (
+    peer_device_id TEXT NOT NULL PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    shared_secret BLOB NOT NULL,
+    last_address TEXT,
+    last_sync_at INTEGER,
+    via_relay INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+-- Синхронизируемая. Аренда права опрашивать облачный API (scope = 'steam:<steamid>', 'spotify:<user>', 'mal:<user>').
+-- Оптимизация квоты, а не гарантия: от дублей защищают детерминированные id.
+CREATE TABLE sync_lease (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    scope TEXT NOT NULL UNIQUE,
+    holder_device_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+-- Синхронизируемая. Реестр устройств пользователя.
+CREATE TABLE device (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    form_factor TEXT NOT NULL,
+    lease_priority INTEGER NOT NULL DEFAULT 0,
+    last_seen_at INTEGER NOT NULL
+);
+
+-- Вектор версий этого устройства: что уже известно от каждого источника.
+versionVector:
+SELECT origin_device_id, MAX(origin_seq) AS max_seq
+FROM change_log
+GROUP BY origin_device_id;
+
+-- Изменения, которых нет у пира: для одного источника всё, что новее его курсора.
+changesSince:
+SELECT *
+FROM change_log
+WHERE origin_device_id = :origin AND origin_seq > :afterSeq
+ORDER BY origin_seq
+LIMIT :limit;
+
+appendChange:
+INSERT OR IGNORE INTO change_log(origin_device_id, origin_seq, hlc, entity, entity_id, payload, received_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- Последний известный HLC сущности: входящее изменение применяется, только если оно новее.
+latestHlcFor:
+SELECT MAX(hlc) FROM change_log WHERE entity = ? AND entity_id = ?;
+
+-- Компактизация: удаляем записи, перекрытые более новым изменением той же сущности.
+compactSuperseded:
+DELETE FROM change_log
+WHERE EXISTS (
+    SELECT 1 FROM change_log newer
+    WHERE newer.entity = change_log.entity
+      AND newer.entity_id = change_log.entity_id
+      AND newer.hlc > change_log.hlc
+);
+
+peers:
+SELECT * FROM sync_peer ORDER BY display_name;
+
+upsertPeer:
+INSERT INTO sync_peer(peer_device_id, display_name, shared_secret, last_address, last_sync_at, via_relay)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(peer_device_id) DO UPDATE SET
+    display_name = excluded.display_name,
+    shared_secret = excluded.shared_secret,
+    last_address = excluded.last_address,
+    via_relay = excluded.via_relay;
+
+markPeerSynced:
+UPDATE sync_peer SET last_sync_at = ?, last_address = ? WHERE peer_device_id = ?;
+
+getLocal:
+SELECT value FROM local_state WHERE key = ?;
+
+putLocal:
+INSERT INTO local_state(key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+
+leaseByScope:
+SELECT * FROM sync_lease WHERE scope = ? AND is_deleted = 0;
+
+upsertLease:
+INSERT INTO sync_lease(id, device_id, created_at, updated_at, is_deleted, scope, holder_device_id, expires_at)
+VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    holder_device_id = excluded.holder_device_id,
+    expires_at = excluded.expires_at,
+    updated_at = excluded.updated_at
+WHERE excluded.updated_at > sync_lease.updated_at;

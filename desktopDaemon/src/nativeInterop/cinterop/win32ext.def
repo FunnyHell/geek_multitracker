@@ -1,0 +1,6 @@
+# Win32 API, которых нет в platform.windows Kotlin/Native: снимок процессов, DPAPI, иконка в трее.
+headers = windows.h tlhelp32.h psapi.h dpapi.h shellapi.h
+headerFilter = tlhelp32.h psapi.h dpapi.h shellapi.h
+package = app.yearbook.daemon.win
+compilerOpts = -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN
+linkerOpts = -lpsapi -lcrypt32 -lshell32

@@ -1,0 +1,5 @@
+# libdbus-1 для значка в трее Linux (StatusNotifierItem). Заголовки — из пакета libdbus-1-dev хоста.
+headers = dbus/dbus.h
+package = app.yearbook.daemon.dbus
+compilerOpts = -I/usr/include/dbus-1.0 -I/usr/lib/x86_64-linux-gnu/dbus-1.0/include -I/usr/lib64/dbus-1.0/include
+linkerOpts = -L/usr/lib/x86_64-linux-gnu -L/usr/lib64 -ldbus-1

@@ -1,0 +1,150 @@
+package app.yearbook.android
+
+import android.Manifest
+import android.app.AppOpsManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.Process
+import android.provider.Settings as AndroidSettings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import app.yearbook.auth.Pkce
+import app.yearbook.auth.PkcePair
+import app.yearbook.collector.CollectorStatus
+import app.yearbook.habits.RunningTimer
+import app.yearbook.ui.AppViewModel
+import app.yearbook.ui.InstalledApp
+import app.yearbook.ui.Platform
+import app.yearbook.ui.YearbookApp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private val app get() = application as YearbookApplication
+    private val platform by lazy { AndroidPlatform(this) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val vm = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(app.graph, platform) as T
+        })[AppViewModel::class.java]
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        setContent { YearbookApp(vm) }
+        handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Пока приложение на экране, устройство принимает входящую синхронизацию в LAN.
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { app.sync.startServer() } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        app.sync.stopServer()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        when (uri.host) {
+            "oauth" -> platform.onOAuthRedirect(uri)
+            "pair" -> lifecycleScope.launch { platform.pairWith(uri.toString()) }
+            "relay" -> lifecycleScope.launch(Dispatchers.IO) { app.graph.settings[app.yearbook.Settings.RELAY_URI] = uri.toString() }
+        }
+    }
+}
+
+/** Реализация платформенных действий для Android. */
+class AndroidPlatform(private val activity: MainActivity) : Platform {
+    private val app get() = activity.application as YearbookApplication
+    override val isDesktop = false
+    private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
+    override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
+
+    private var pendingLogin: Triple<String, PkcePair, CompletableDeferred<String>>? = null
+
+    override fun openUrl(url: String) = activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    override fun copyToClipboard(text: String) {
+        activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Yearbook", text))
+    }
+
+    override suspend fun login(provider: String): Result<Unit> = runCatching {
+        val p = when (provider) {
+            "spotify" -> app.graph.spotifyProvider()
+            "mal" -> app.graph.malProvider()
+            else -> null
+        } ?: error("Сначала укажите Client ID")
+        val pkce = Pkce.generate(p.challengeMethod)
+        val code = CompletableDeferred<String>()
+        pendingLogin = Triple(provider, pkce, code)
+        openUrl(Pkce.authorizationUrl(p, pkce))
+        val authCode = code.await()
+        withContext(Dispatchers.IO) { app.graph.tokens(p).exchange(authCode, pkce) }
+        Unit
+    }
+
+    fun onOAuthRedirect(uri: Uri) {
+        val (provider, pkce, deferred) = pendingLogin ?: return
+        if (uri.lastPathSegment != provider) return
+        Pkce.parseRedirect(uri.toString(), pkce.state).fold({ deferred.complete(it) }, { deferred.completeExceptionally(it) })
+        pendingLogin = null
+    }
+
+    override fun onTimersChanged(running: List<RunningTimer>) = TimerService.sync(activity, running)
+
+    override val hasUsageAccess: Boolean
+        get() {
+            val ops = activity.getSystemService(AppOpsManager::class.java)
+            return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), activity.packageName) == AppOpsManager.MODE_ALLOWED
+        }
+
+    override fun requestUsageAccess() = activity.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
+
+    override suspend fun syncNow(): String = withContext(Dispatchers.IO) { app.sync.syncAll() }
+
+    override suspend fun pairingLink(): String? = withContext(Dispatchers.IO) { app.sync.createPairingLink() }
+
+    override suspend fun pairWith(uri: String): Result<String> = withContext(Dispatchers.IO) { runCatching { app.sync.pairWith(uri) } }
+
+    override fun userFunFactsJson(): String? =
+        activity.getExternalFilesDir(null)?.resolve("equivalents.json")?.takeIf { it.exists() }?.readText()
+
+    override fun reloadCollectors() = CollectWorker.runNow(activity)
+
+    /** Запускаемые приложения; игры — по системной категории (ApplicationInfo.CATEGORY_GAME). */
+    override suspend fun installedApps(): List<InstalledApp> = withContext(Dispatchers.IO) {
+        val pm = activity.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        // Перегрузка с ResolveInfoFlags есть только с API 33, minSdk = 30.
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != activity.packageName }
+            .map { InstalledApp(it.packageName, pm.getApplicationLabel(it).toString(), it.category == ApplicationInfo.CATEGORY_GAME) }
+    }
+}

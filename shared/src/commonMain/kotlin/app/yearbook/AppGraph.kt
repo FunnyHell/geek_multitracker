@@ -1,0 +1,152 @@
+package app.yearbook
+
+import app.cash.sqldelight.db.SqlDriver
+import app.yearbook.analytics.AnalyticsRepository
+import app.yearbook.auth.CredentialVault
+import app.yearbook.auth.OAuthProvider
+import app.yearbook.auth.TokenManager
+import app.yearbook.collector.ActivityCollector
+import app.yearbook.collector.mal.MalCollector
+import app.yearbook.collector.mal.MalWebApi
+import app.yearbook.collector.metadata.GameMetadataSource
+import app.yearbook.collector.metadata.IgdbSource
+import app.yearbook.collector.metadata.MetadataCollector
+import app.yearbook.collector.metadata.RawgSource
+import app.yearbook.collector.spotify.SpotifyCollector
+import app.yearbook.collector.spotify.SpotifyWebApi
+import app.yearbook.collector.steam.SteamCollector
+import app.yearbook.collector.steam.SteamWebApi
+import app.yearbook.core.WallClock
+import app.yearbook.db.SqlDelightPort
+import app.yearbook.db.YearbookDatabase
+import app.yearbook.db.createDatabase
+import app.yearbook.funfacts.FunFactsEngine
+import app.yearbook.habits.HabitService
+import app.yearbook.ingest.Ingest
+import app.yearbook.net.Http
+import app.yearbook.sql.SqlPort
+import app.yearbook.sql.queryOne
+import app.yearbook.sync.DeviceIdentity
+import app.yearbook.sync.DeviceRegistry
+import app.yearbook.sync.LeaseManager
+import app.yearbook.sync.RelayConfig
+import app.yearbook.sync.SyncEngine
+import app.yearbook.sync.SyncSession
+import app.yearbook.sync.SyncWriter
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.offsetAt
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/** Системные часы: смещение берётся для конкретного момента (учёт перехода на летнее время). */
+object SystemClock : WallClock {
+    override fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
+    override fun utcOffsetMinutes(atMs: Long): Int =
+        TimeZone.currentSystemDefault().offsetAt(Instant.fromEpochMilliseconds(atMs)).totalSeconds / 60
+}
+
+/**
+ * Настройки устройства (local_state, ключи `setting:*`). Секреты здесь не хранятся — они в [CredentialVault].
+ * Настройки не синхронизируются: на каждом устройстве свой набор включённых коллекторов.
+ */
+class Settings(private val sql: SqlPort) {
+    operator fun get(key: String): String? =
+        sql.queryOne("SELECT value FROM local_state WHERE key = ?", listOf("setting:$key")) { it.string(0) }
+
+    operator fun set(key: String, value: String?) {
+        if (value == null) sql.execute("DELETE FROM local_state WHERE key = ?", listOf("setting:$key"))
+        else sql.execute(
+            "INSERT INTO local_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            listOf("setting:$key", value),
+        )
+    }
+
+    fun flag(key: String, default: Boolean = false): Boolean = this[key]?.toBooleanStrictOrNull() ?: default
+
+    companion object {
+        const val STEAM_ID = "steam.id"
+        const val SPOTIFY_CLIENT_ID = "spotify.clientId"
+        const val MAL_CLIENT_ID = "mal.clientId"
+        const val IGDB_CLIENT_ID = "igdb.clientId"
+        const val RELAY_URI = "relay.uri"
+        const val DEVICE_NAME = "device.name"
+        const val COLLECT_PROCESSES = "collect.processes"
+        const val COLLECT_SPOTIFY_WINDOW = "collect.spotifyWindow"
+        const val AUTOSTART = "desktop.autostart"
+        const val LANGUAGE = "ui.language"
+
+        // Ключи CredentialVault.
+        const val SECRET_STEAM_KEY = "steam.apiKey"
+        const val SECRET_IGDB = "igdb.clientSecret"
+        const val SECRET_RAWG = "rawg.apiKey"
+    }
+}
+
+/** Описание устройства для реестра и аренды. */
+data class DeviceProfile(val name: String, val platform: String, val formFactor: String, val leasePriority: Long)
+
+/**
+ * Корень композиции: ручное DI без рефлексии — одинаково для Android, JVM и Kotlin/Native.
+ * Один экземпляр на процесс (UI-процесс десктопа, демон, Android-приложение).
+ */
+class AppGraph(
+    val driver: SqlDriver,
+    val clock: WallClock,
+    val vault: CredentialVault,
+    profile: DeviceProfile,
+    /** Redirect для OAuth: loopback демона на десктопе, deep link на Android. */
+    private val oauthRedirect: (provider: String) -> String,
+) {
+    val database: YearbookDatabase = createDatabase(driver)
+    val sql: SqlPort = SqlDelightPort(driver, database)
+    val identity: DeviceIdentity = DeviceIdentity.load(sql, clock::nowMs)
+    val writer = SyncWriter(sql, identity, clock::nowMs)
+    val engine = SyncEngine(sql, identity.hlc, clock::nowMs)
+    val ingest = Ingest(sql, writer, clock)
+    val habits = HabitService(sql, ingest, clock::nowMs)
+    val analytics = AnalyticsRepository(sql, clock::nowMs)
+    val leases = LeaseManager(sql, writer, clock::nowMs)
+    val settings = Settings(sql)
+    val http by lazy { Http.client() }
+    val deviceName: String = settings[Settings.DEVICE_NAME] ?: profile.name
+
+    init {
+        DeviceRegistry.register(writer, deviceName, profile.platform, profile.formFactor, profile.leasePriority, clock.nowMs())
+    }
+
+    fun syncSession() = SyncSession(engine, identity.deviceId, deviceName)
+
+    fun relayConfig(): RelayConfig? = settings[Settings.RELAY_URI]?.let(RelayConfig::parse)
+
+    fun funFacts(userJson: String?) = FunFactsEngine.load(userJson)
+
+    fun spotifyProvider(): OAuthProvider? =
+        settings[Settings.SPOTIFY_CLIENT_ID]?.let { OAuthProvider.spotify(it, oauthRedirect("spotify")) }
+
+    fun malProvider(): OAuthProvider? =
+        settings[Settings.MAL_CLIENT_ID]?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
+
+    fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
+
+    /** Облачные коллекторы, для которых есть настройки и вход. Процессные — платформенные, их добавляет хост. */
+    fun cloudCollectors(): List<ActivityCollector> = buildList {
+        val steamKey = vault.load(Settings.SECRET_STEAM_KEY)?.decodeToString()
+        val steamId = settings[Settings.STEAM_ID]
+        if (steamKey != null && steamId != null) {
+            add(SteamCollector(SteamWebApi(http) { steamKey }, steamId, ingest, sql, clock::nowMs))
+        }
+        spotifyProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
+            add(SpotifyCollector(SpotifyWebApi(http, t), ingest, sql, clock::nowMs))
+        }
+        malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
+            add(MalCollector(MalWebApi(http, t), ingest, sql))
+        }
+        val sources = buildList<GameMetadataSource> {
+            val igdbId = settings[Settings.IGDB_CLIENT_ID]
+            val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()
+            if (igdbId != null && igdbSecret != null) add(IgdbSource(http, igdbId, igdbSecret, clock::nowMs))
+            vault.load(Settings.SECRET_RAWG)?.decodeToString()?.let { add(RawgSource(http, it)) }
+        }
+        if (sources.isNotEmpty()) add(MetadataCollector(sources, ingest))
+    }
+}

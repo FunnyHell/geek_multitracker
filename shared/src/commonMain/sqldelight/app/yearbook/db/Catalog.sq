@@ -1,0 +1,116 @@
+import app.yearbook.domain.AppCategory;
+import app.yearbook.domain.GameMatchKind;
+import app.yearbook.domain.GamePlatform;
+import app.yearbook.domain.GenreDomain;
+import kotlin.Boolean;
+
+-- Синхронизируемая. Каноническая игра. id детерминирован от лучшего известного ключа:
+-- UUIDv5("game:igdb:<id>") > ("game:steam:<appid>") > ("game:title:<platform>:<normalized_title>").
+-- Если два устройства независимо создали одну игру под разными ключами, лишняя запись
+-- получает merged_into_id, и вся аналитика читает COALESCE(merged_into_id, id).
+CREATE TABLE game (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL,
+    platform TEXT AS GamePlatform NOT NULL,
+    steam_app_id INTEGER,
+    igdb_id INTEGER,
+    rawg_id INTEGER,
+    cover_url TEXT,
+    release_year INTEGER,
+    developer TEXT,
+    merged_into_id TEXT REFERENCES game(id),
+    is_hidden INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+CREATE INDEX game_steam ON game(steam_app_id) WHERE steam_app_id IS NOT NULL;
+CREATE INDEX game_igdb ON game(igdb_id) WHERE igdb_id IS NOT NULL;
+CREATE INDEX game_title ON game(platform, normalized_title);
+
+-- Синхронизируемая. Единый справочник жанров/тегов для игр, музыки и аниме.
+-- id = UUIDv5("genre:<domain>:<normalized_name>").
+CREATE TABLE genre (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    domain TEXT AS GenreDomain NOT NULL,
+    name TEXT NOT NULL,
+    UNIQUE (domain, name)
+);
+
+-- Синхронизируемая. id = UUIDv5("game-genre:<game_id>:<genre_id>").
+CREATE TABLE game_genre (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    game_id TEXT NOT NULL REFERENCES game(id),
+    genre_id TEXT NOT NULL REFERENCES genre(id),
+    UNIQUE (game_id, genre_id)
+);
+
+-- Синхронизируемая. Пользовательские правила распознавания игр (встроенные пресеты лежат в ресурсах, не в БД).
+-- Если game_id пуст, название берётся из первой группы title_regex по заголовку окна (эмуляторы).
+CREATE TABLE game_rule (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 0,
+    match_kind TEXT AS GameMatchKind NOT NULL,
+    pattern TEXT NOT NULL,
+    title_regex TEXT,
+    game_id TEXT REFERENCES game(id),
+    platform TEXT AS GamePlatform,
+    is_ignore INTEGER AS Boolean NOT NULL DEFAULT 0,
+    is_enabled INTEGER AS Boolean NOT NULL DEFAULT 1
+);
+
+-- Синхронизируемая. Белый список Android-приложений для UsageStatsManager. id = UUIDv5("android-app:<package>").
+CREATE TABLE tracked_app (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    package_name TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    category TEXT AS AppCategory NOT NULL,
+    game_id TEXT REFERENCES game(id),
+    is_enabled INTEGER AS Boolean NOT NULL DEFAULT 1
+);
+
+-- LOCAL-ONLY. Кэш ответов IGDB / RAWG / Steam Store / Spotify artist (по ключу запроса).
+CREATE TABLE metadata_cache (
+    provider TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    payload BLOB NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (provider, cache_key)
+) WITHOUT ROWID;
+
+activeRules:
+SELECT * FROM game_rule
+WHERE is_enabled = 1 AND is_deleted = 0
+ORDER BY priority DESC;
+
+gameBySteamApp:
+SELECT * FROM game WHERE steam_app_id = ? AND is_deleted = 0 AND merged_into_id IS NULL;
+
+gameByTitle:
+SELECT * FROM game WHERE platform = ? AND normalized_title = ? AND is_deleted = 0 AND merged_into_id IS NULL;
+
+cached:
+SELECT payload, fetched_at FROM metadata_cache WHERE provider = ? AND cache_key = ?;
+
+putCache:
+INSERT INTO metadata_cache(provider, cache_key, payload, fetched_at) VALUES (?, ?, ?, ?)
+ON CONFLICT(provider, cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at;

@@ -1,0 +1,49 @@
+import kotlin.Boolean;
+
+-- Синхронизируемая. Наблюдения playtime_forever: храним абсолютные значения, дельты считаем в запросе (LAG).
+-- id = UUIDv5("steam-snap:<account_id>:<app_id>:<local_date>") — два ПК в один день пишут одну и ту же строку,
+-- LWW оставляет более позднее (и большее) значение.
+-- Дельта снимков ловит игру на устройствах без коллектора (Steam Deck, чужой ПК):
+-- «неатрибутированное время» = дельта − время найденных сессий этой игры за день.
+CREATE TABLE steam_playtime_snapshot (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    account_id TEXT NOT NULL REFERENCES integration_account(id),
+    app_id INTEGER NOT NULL,
+    game_id TEXT NOT NULL REFERENCES game(id),
+    local_date TEXT NOT NULL,
+    playtime_forever_min INTEGER NOT NULL,
+    playtime_2weeks_min INTEGER,
+    captured_at INTEGER NOT NULL,
+    UNIQUE (account_id, app_id, local_date)
+);
+
+CREATE INDEX steam_snap_date ON steam_playtime_snapshot(local_date);
+
+upsertSnapshot:
+INSERT INTO steam_playtime_snapshot(id, device_id, created_at, updated_at, is_deleted, account_id, app_id, game_id,
+                                    local_date, playtime_forever_min, playtime_2weeks_min, captured_at)
+VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    playtime_forever_min = MAX(steam_playtime_snapshot.playtime_forever_min, excluded.playtime_forever_min),
+    playtime_2weeks_min = excluded.playtime_2weeks_min,
+    captured_at = excluded.captured_at,
+    updated_at = excluded.updated_at
+WHERE excluded.updated_at > steam_playtime_snapshot.updated_at;
+
+lastSnapshotPerApp:
+SELECT app_id, MAX(playtime_forever_min) AS playtime_forever_min
+FROM steam_playtime_snapshot
+WHERE account_id = ? AND is_deleted = 0
+GROUP BY app_id;
+
+-- Дневные дельты по снимкам.
+dailyDeltas:
+SELECT game_id, local_date,
+       playtime_forever_min - LAG(playtime_forever_min, 1, playtime_forever_min)
+           OVER (PARTITION BY account_id, app_id ORDER BY local_date) AS delta_min
+FROM steam_playtime_snapshot
+WHERE is_deleted = 0 AND local_date BETWEEN :fromDate AND :toDate;

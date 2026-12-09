@@ -1,0 +1,132 @@
+import app.yearbook.domain.PlaySource;
+import app.yearbook.domain.PlaybackContextType;
+import kotlin.Boolean;
+
+-- Справочники Spotify. Все id детерминированы: UUIDv5("spotify-<type>:<spotify_id>").
+
+CREATE TABLE artist (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    spotify_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    image_url TEXT,
+    genres_fetched_at INTEGER
+);
+
+-- Синхронизируемая. id = UUIDv5("artist-genre:<artist_id>:<genre_id>").
+CREATE TABLE artist_genre (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    artist_id TEXT NOT NULL REFERENCES artist(id),
+    genre_id TEXT NOT NULL REFERENCES genre(id),
+    UNIQUE (artist_id, genre_id)
+);
+
+CREATE TABLE album (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    spotify_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    album_type TEXT,
+    release_date TEXT,
+    image_url TEXT
+);
+
+CREATE TABLE track (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    spotify_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    album_id TEXT REFERENCES album(id),
+    duration_ms INTEGER NOT NULL,
+    is_explicit INTEGER AS Boolean NOT NULL DEFAULT 0,
+    isrc TEXT
+);
+
+-- id = UUIDv5("track-artist:<track_id>:<artist_id>").
+CREATE TABLE track_artist (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    track_id TEXT NOT NULL REFERENCES track(id),
+    artist_id TEXT NOT NULL REFERENCES artist(id),
+    position INTEGER NOT NULL,
+    UNIQUE (track_id, artist_id)
+);
+
+CREATE INDEX track_artist_artist ON track_artist(artist_id);
+
+-- Контекст воспроизведения: плейлист, альбом, артист, «Любимые треки», радио. id = UUIDv5("context:<uri>").
+CREATE TABLE playback_context (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    type TEXT AS PlaybackContextType NOT NULL,
+    spotify_uri TEXT NOT NULL UNIQUE,
+    name TEXT
+);
+
+-- Синхронизируемая. Прослушивания.
+-- Подтверждённые (RECENTLY_PLAYED): id = UUIDv5("play:<account_id>:<played_at>") — идемпотентно на всех устройствах.
+-- Живые (LIVE, детектор окна + currently-playing): UUIDv7, is_provisional = 1; при приходе recently-played
+-- сопоставляются по track_id и времени, после чего provisional-строка помечается is_deleted.
+CREATE TABLE spotify_play (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    account_id TEXT NOT NULL REFERENCES integration_account(id),
+    track_id TEXT NOT NULL REFERENCES track(id),
+    context_id TEXT REFERENCES playback_context(id),
+    started_at INTEGER NOT NULL,
+    played_at INTEGER NOT NULL,
+    ms_played INTEGER NOT NULL,
+    utc_offset_min INTEGER NOT NULL,
+    source TEXT AS PlaySource NOT NULL,
+    is_provisional INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+CREATE INDEX play_time ON spotify_play(started_at);
+CREATE INDEX play_track ON spotify_play(track_id, started_at);
+
+upsertConfirmedPlay:
+INSERT INTO spotify_play(id, device_id, created_at, updated_at, is_deleted, account_id, track_id, context_id,
+                         started_at, played_at, ms_played, utc_offset_min, source, is_provisional)
+VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'RECENTLY_PLAYED', 0)
+ON CONFLICT(id) DO NOTHING;
+
+provisionalCandidates:
+SELECT * FROM spotify_play
+WHERE is_provisional = 1 AND is_deleted = 0 AND account_id = :accountId AND track_id = :trackId
+  AND started_at BETWEEN :from AND :to;
+
+artistsWithoutGenres:
+SELECT * FROM artist WHERE genres_fetched_at IS NULL AND is_deleted = 0 LIMIT :limit;
+
+-- Топ артистов за период. Совместный трек засчитывается каждому из его артистов целиком.
+topArtists:
+SELECT a.id, a.name, a.image_url, COUNT(*) AS plays, SUM(p.ms_played) AS total_ms
+FROM spotify_play p
+JOIN track_artist ta ON ta.track_id = p.track_id AND ta.is_deleted = 0
+JOIN artist a ON a.id = ta.artist_id
+WHERE p.is_deleted = 0 AND p.started_at >= :from AND p.started_at < :to
+GROUP BY a.id
+ORDER BY total_ms DESC
+LIMIT :limit;

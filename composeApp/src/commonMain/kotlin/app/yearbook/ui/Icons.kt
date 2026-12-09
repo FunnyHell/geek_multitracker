@@ -1,0 +1,62 @@
+package app.yearbook.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/**
+ * Собственный минимальный набор контурных иконок 24×24: без зависимости от material-icons
+ * (артефакт для Compose Multiplatform больше не развивается, а полный набор раздувает бинарь).
+ */
+object AppIcons {
+    private fun icon(name: String, block: PathBuilder.() -> Unit): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).path(
+            stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = block,
+        ).build()
+
+    val Overview = icon("overview") {
+        moveTo(4f, 20f); lineTo(4f, 12f); moveTo(10f, 20f); lineTo(10f, 6f); moveTo(16f, 20f); lineTo(16f, 10f)
+        moveTo(21f, 20f); lineTo(21f, 4f); moveTo(2f, 21f); lineTo(22f, 21f)
+    }
+    val Games = icon("games") {
+        moveTo(7f, 7f); lineTo(17f, 7f); curveTo(20f, 7f, 22f, 10f, 22f, 13f); curveTo(22f, 17f, 19f, 18f, 17f, 16f)
+        lineTo(15f, 14f); lineTo(9f, 14f); lineTo(7f, 16f); curveTo(5f, 18f, 2f, 17f, 2f, 13f); curveTo(2f, 10f, 4f, 7f, 7f, 7f); close()
+        moveTo(7f, 9.5f); lineTo(7f, 12.5f); moveTo(5.5f, 11f); lineTo(8.5f, 11f); moveTo(16f, 10f); lineTo(16f, 10.1f); moveTo(18f, 12f); lineTo(18f, 12.1f)
+    }
+    val Music = icon("music") {
+        moveTo(9f, 18f); lineTo(9f, 5f); lineTo(20f, 3f); lineTo(20f, 16f)
+        moveTo(9f, 18f); arcTo(3f, 3f, 0f, true, true, 3f, 18f); arcTo(3f, 3f, 0f, true, true, 9f, 18f)
+        moveTo(20f, 16f); arcTo(3f, 3f, 0f, true, true, 14f, 16f); arcTo(3f, 3f, 0f, true, true, 20f, 16f)
+    }
+    val Anime = icon("anime") {
+        moveTo(3f, 6f); lineTo(21f, 6f); lineTo(21f, 18f); lineTo(3f, 18f); close()
+        moveTo(8f, 21f); lineTo(16f, 21f); moveTo(10f, 9.5f); lineTo(15f, 12f); lineTo(10f, 14.5f); close()
+    }
+    val Habits = icon("habits") {
+        moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); moveTo(8f, 12f); lineTo(11f, 15f); lineTo(16.5f, 9f)
+    }
+    val Wrapped = icon("wrapped") {
+        moveTo(12f, 2f); lineTo(14.2f, 9.2f); lineTo(21.5f, 9.6f); lineTo(15.8f, 14.2f); lineTo(17.8f, 21.4f)
+        lineTo(12f, 17.2f); lineTo(6.2f, 21.4f); lineTo(8.2f, 14.2f); lineTo(2.5f, 9.6f); lineTo(9.8f, 9.2f); close()
+    }
+    val Settings = icon("settings") {
+        moveTo(12f, 9f); arcTo(3f, 3f, 0f, true, true, 11.99f, 9f)
+        moveTo(12f, 2f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 22f); moveTo(2f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(22f, 12f)
+        moveTo(4.9f, 4.9f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(19.1f, 19.1f); moveTo(4.9f, 19.1f); lineTo(7f, 17f); moveTo(17f, 7f); lineTo(19.1f, 4.9f)
+    }
+    val Play = icon("play") { moveTo(7f, 4f); lineTo(19f, 12f); lineTo(7f, 20f); close() }
+    val Stop = icon("stop") { moveTo(6f, 6f); lineTo(18f, 6f); lineTo(18f, 18f); lineTo(6f, 18f); close() }
+    val Add = icon("add") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
+    val Sync = icon("sync") {
+        moveTo(20f, 8f); arcTo(8.5f, 8.5f, 0f, false, false, 4.5f, 9f); moveTo(4f, 16f); arcTo(8.5f, 8.5f, 0f, false, false, 19.5f, 15f)
+        moveTo(20f, 3f); lineTo(20f, 8f); lineTo(15f, 8f); moveTo(4f, 21f); lineTo(4f, 16f); lineTo(9f, 16f)
+    }
+    val Back = icon("back") { moveTo(15f, 5f); lineTo(8f, 12f); lineTo(15f, 19f) }
+    val Next = icon("next") { moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f) }
+}

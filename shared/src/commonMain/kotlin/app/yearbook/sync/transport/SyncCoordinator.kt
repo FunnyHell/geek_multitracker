@@ -1,0 +1,98 @@
+package app.yearbook.sync.transport
+
+import app.yearbook.AppGraph
+import app.yearbook.sync.Announcement
+import app.yearbook.sync.PairingOffer
+import app.yearbook.sync.RelaySync
+import app.yearbook.sync.SyncReport
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Оркестрация синхронизации для процесса-коллектора (демон / Android):
+ * сервер в LAN, обнаружение пиров, сопряжение по ссылке, обход известных пиров и relay.
+ */
+class SyncCoordinator(
+    private val graph: AppGraph,
+    private val localAddress: () -> String?,
+    private val port: Int = Announcement.DEFAULT_SYNC_PORT,
+) {
+    private val client = LanSyncClient(LanSyncClient.httpClient())
+    private val mutex = Mutex()
+    private var offer: PairingOffer? = null
+    private var server: LanSyncServer? = null
+    var lastMessage: String = ""
+        private set
+
+    fun startServer() {
+        if (server != null) return
+        server = LanSyncServer(
+            sessionFactory = graph::syncSession,
+            secretFor = ::secretFor,
+            onSynced = { report, address -> remember(report, address) },
+            onError = { lastMessage = "Входящая синхронизация: ${it.message}" },
+        ).also { it.start(port) }
+    }
+
+    fun stopServer() { server?.stop(); server = null }
+
+    /** Секрет известного пира или, для нового устройства, секрет показанной сейчас ссылки сопряжения. */
+    private fun secretFor(deviceId: String): ByteArray? =
+        graph.sql.query("SELECT shared_secret FROM sync_peer WHERE peer_device_id = ?", listOf(deviceId)) { it.bytes(0) }
+            .firstOrNull() ?: offer?.secret
+
+    /** Ссылка для показа пользователю. Живёт до следующего вызова или успешного сопряжения. */
+    fun createPairingLink(): String? {
+        val host = localAddress() ?: return null
+        startServer()
+        return PairingOffer.create(graph.identity.deviceId, host, port).also { offer = it }.toUri()
+    }
+
+    suspend fun pairWith(uri: String): String {
+        val o = PairingOffer.parse(uri) ?: error("Неверная ссылка сопряжения")
+        val report = mutex.withLock { client.sync(o.host, o.port, graph.syncSession(), o.secret) }
+        remember(report, o.host)
+        return "Сопряжено с «${report.peer.displayName}»: отправлено ${report.sent}, получено ${report.received.applied}"
+    }
+
+    suspend fun syncAll(): String = mutex.withLock {
+        val lines = ArrayList<String>()
+        val peers = graph.sql.query("SELECT peer_device_id, display_name, shared_secret, last_address FROM sync_peer WHERE last_address IS NOT NULL") {
+            Triple(it.string(1)!!, it.bytes(2)!!, it.string(3)!!)
+        }
+        for ((name, secret, address) in peers) {
+            val (host, p) = address.substringBeforeLast(':') to (address.substringAfterLast(':').toIntOrNull() ?: port)
+            lines += runCatching {
+                val r = client.sync(host, p, graph.syncSession(), secret)
+                remember(r, host)
+                "$name: ↑${r.sent} ↓${r.received.applied}"
+            }.getOrElse { "$name: недоступно (${it.message})" }
+        }
+        graph.relayConfig()?.let { cfg ->
+            lines += runCatching {
+                val r = RelaySync(graph.sql, graph.engine, graph.identity.deviceId, cfg).syncOnce(RelayHttpApi(graph.http, cfg.url))
+                "relay: ↑${r.pushed} ↓${r.applied.applied}"
+            }.getOrElse { "relay: ${it.message}" }
+        }
+        graph.engine.compact()
+        (if (lines.isEmpty()) "Нет сопряжённых устройств и relay" else lines.joinToString("\n")).also { lastMessage = it }
+    }
+
+    /** Пир, найденный широковещательным анонсом: обновляем адрес, если он сопряжён. */
+    fun onAnnouncement(a: Announcement, host: String) {
+        graph.sql.execute("UPDATE sync_peer SET last_address = ? WHERE peer_device_id = ?", listOf("$host:${a.port}", a.deviceId))
+    }
+
+    private fun remember(report: SyncReport, host: String) {
+        val p = report.peer
+        val address = if (host.contains(':') && !host.contains('.')) null else "${host.substringBefore(':')}:$port"
+        graph.sql.execute(
+            "INSERT INTO sync_peer(peer_device_id, display_name, shared_secret, last_address, last_sync_at, via_relay) VALUES (?, ?, ?, ?, ?, 0) " +
+                "ON CONFLICT(peer_device_id) DO UPDATE SET display_name = excluded.display_name, shared_secret = excluded.shared_secret, " +
+                "last_address = COALESCE(excluded.last_address, sync_peer.last_address), last_sync_at = excluded.last_sync_at",
+            listOf(p.deviceId, p.displayName, p.secret, address, graph.clock.nowMs()),
+        )
+        if (offer?.secret?.contentEquals(p.secret) == true) offer = null
+        lastMessage = "Синхронизировано с «${p.displayName}»"
+    }
+}

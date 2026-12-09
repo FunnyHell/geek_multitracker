@@ -1,0 +1,6 @@
+-keep class app.yearbook.ui.desktop.MainKt { *; }
+-keep class org.sqlite.** { *; }
+-keep class app.cash.sqldelight.driver.jdbc.** { *; }
+-dontwarn org.slf4j.**
+-dontwarn io.ktor.**
+-dontwarn kotlinx.coroutines.debug.**

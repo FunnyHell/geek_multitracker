@@ -1,0 +1,264 @@
+package app.yearbook.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.cash.sqldelight.coroutines.asFlow
+import app.yearbook.AppGraph
+import app.yearbook.analytics.ActivityData
+import app.yearbook.analytics.Intervals
+import app.yearbook.analytics.PeriodStats
+import app.yearbook.analytics.StatsCalculator
+import app.yearbook.analytics.StoryCard
+import app.yearbook.analytics.WrappedBuilder
+import app.yearbook.collector.CollectorStatus
+import app.yearbook.core.Calendar
+import app.yearbook.core.Period
+import app.yearbook.core.Ids
+import app.yearbook.domain.AppCategory
+import app.yearbook.domain.GameMatchKind
+import app.yearbook.domain.GamePlatform
+import app.yearbook.domain.HabitCategory
+import app.yearbook.domain.HabitUnit
+import app.yearbook.funfacts.FunFact
+import app.yearbook.funfacts.Metrics
+import app.yearbook.habits.RunningTimer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Возможности, которые даёт конкретная платформа (десктоп-UI через демон, Android напрямую). */
+interface Platform {
+    val isDesktop: Boolean
+    val collectorStatus: StateFlow<Map<String, CollectorStatus>>
+    fun openUrl(url: String)
+    fun copyToClipboard(text: String)
+    /** Вход в OAuth-провайдер ("spotify", "mal"): браузер + loopback (десктоп) или deep link (Android). */
+    suspend fun login(provider: String): Result<Unit>
+    /** Android: показать/убрать уведомление таймера; десктоп: обновить меню трея. */
+    fun onTimersChanged(running: List<RunningTimer>)
+    val hasUsageAccess: Boolean
+    fun requestUsageAccess()
+    suspend fun syncNow(): String
+    /** Ссылка сопряжения этого устройства (сервер синхронизации должен быть запущен). */
+    suspend fun pairingLink(): String?
+    suspend fun pairWith(uri: String): Result<String>
+    fun userFunFactsJson(): String?
+    /** Перезапустить коллекторы после изменения настроек. */
+    fun reloadCollectors()
+    /** Установленные приложения для белого списка UsageStats (Android); на десктопе — пусто. */
+    suspend fun installedApps(): List<InstalledApp> = emptyList()
+}
+
+data class InstalledApp(val packageName: String, val label: String, val isGame: Boolean)
+
+data class RuleItem(val id: String, val kind: GameMatchKind, val pattern: String, val title: String?, val titleRegex: String?, val isIgnore: Boolean)
+
+sealed interface PeriodChoice {
+    val period: Period
+    data class Year(val year: Int, val offset: Int) : PeriodChoice { override val period = Period.year(year, offset) }
+    data class Month(val year: Int, val month: Int, val offset: Int) : PeriodChoice { override val period = Period.month(year, month, offset) }
+
+    fun label(): String = when (this) {
+        is Year -> "$year год"
+        is Month -> "${Fmt.months[month - 1].replaceFirstChar { it.uppercase() }} $year"
+    }
+
+    fun previous(): PeriodChoice = when (this) {
+        is Year -> Year(year - 1, offset)
+        is Month -> if (month == 1) Month(year - 1, 12, offset) else Month(year, month - 1, offset)
+    }
+
+    fun next(): PeriodChoice = when (this) {
+        is Year -> Year(year + 1, offset)
+        is Month -> if (month == 12) Month(year + 1, 1, offset) else Month(year, month + 1, offset)
+    }
+}
+
+data class Dashboard(
+    val choice: PeriodChoice,
+    val data: ActivityData,
+    val stats: PeriodStats,
+    val facts: List<FunFact>,
+    val cards: List<StoryCard>,
+)
+
+data class HabitItem(
+    val id: String, val name: String, val category: HabitCategory, val unit: HabitUnit,
+    val colorArgb: Long, val icon: String, val weekMs: Long, val weeklyTargetHours: Double?,
+)
+
+data class GameDetail(val id: String, val title: String, val coverUrl: String?, val totalMs: Long, val sessions: Int, val byMonth: List<Pair<Int, Long>>, val sources: Map<String, Long>)
+
+@OptIn(FlowPreview::class)
+class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
+
+    private val todayOffset = graph.clock.utcOffsetMinutes(graph.clock.nowMs())
+    private val today = Calendar.localDate(graph.clock.nowMs(), todayOffset)
+
+    val period = MutableStateFlow<PeriodChoice>(PeriodChoice.Year(today.year, todayOffset))
+    val dashboard = MutableStateFlow<Dashboard?>(null)
+    val timers = MutableStateFlow<List<RunningTimer>>(emptyList())
+    val habits = MutableStateFlow<List<HabitItem>>(emptyList())
+    val now = MutableStateFlow(graph.clock.nowMs())
+
+    /** Любая синхронизируемая запись меняет change_log — это и есть сигнал «данные изменились». */
+    private val dbChanges = graph.database.syncQueries.versionVector().asFlow().map { }.onStart { emit(Unit) }
+
+    init {
+        viewModelScope.launch {
+            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p -> dashboard.value = compute(p) }
+        }
+        viewModelScope.launch {
+            dbChanges.collect {
+                val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
+                timers.value = t
+                platform.onTimersChanged(t)
+                habits.value = withContext(Dispatchers.Default) { loadHabits() }
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) { now.value = graph.clock.nowMs(); delay(1_000) }
+        }
+    }
+
+    private suspend fun compute(choice: PeriodChoice): Dashboard = withContext(Dispatchers.Default) {
+        val data = graph.analytics.load(choice.period)
+        val stats = StatsCalculator.compute(data, Calendar.localDate(graph.clock.nowMs(), todayOffset).epochDay)
+        val facts = graph.funFacts(platform.userFunFactsJson()).evaluate(Metrics.from(stats))
+        Dashboard(choice, data, stats, facts, WrappedBuilder.build(choice.label(), stats, facts))
+    }
+
+    fun setPeriod(p: PeriodChoice) { period.value = p }
+    fun yearMode() { period.value = PeriodChoice.Year(period.value.period.startDate.year, todayOffset) }
+    fun monthMode() {
+        val d = period.value.period.startDate
+        period.value = PeriodChoice.Month(d.year, if (period.value is PeriodChoice.Year && d.year == today.year) today.month else d.month, todayOffset)
+    }
+
+    fun gameDetail(id: String): GameDetail? {
+        val d = dashboard.value ?: return null
+        val sessions = d.data.games.filter { it.gameId == id }
+        if (sessions.isEmpty()) return null
+        val union = Intervals.union(sessions.map { it.interval })
+        val byMonth = Intervals.byDay(union).entries
+            .groupBy { Calendar.fromEpochDay(it.key).let { c -> c.year * 100 + c.month } }
+            .mapValues { e -> e.value.sumOf { it.value } }.toList().sortedBy { it.first }
+        val sources = sessions.groupBy { it.source.name }.mapValues { (_, s) -> Intervals.total(s.map { it.interval }) }
+        val first = sessions.first()
+        return GameDetail(id, first.title, first.coverUrl, union.sumOf { it.length }, sessions.size, byMonth, sources)
+    }
+
+    // ---------- Привычки ----------
+
+    private fun loadHabits(): List<HabitItem> {
+        val weekStart = graph.clock.nowMs() - 7 * Calendar.DAY_MS
+        return graph.sql.query(
+            """
+            SELECT h.id, h.name, h.category, h.unit, h.color_argb, h.icon, h.weekly_target,
+                   COALESCE(SUM(COALESCE(s.ended_at, ?) - MAX(s.started_at, ?)), 0)
+            FROM habit h
+            LEFT JOIN activity_session s ON s.habit_id = h.id AND s.is_deleted = 0 AND COALESCE(s.ended_at, ?) > ?
+            WHERE h.is_deleted = 0 AND h.is_archived = 0
+            GROUP BY h.id ORDER BY h.sort_order, h.name
+            """.trimIndent(),
+            listOf(graph.clock.nowMs(), weekStart, graph.clock.nowMs(), weekStart),
+        ) {
+            HabitItem(
+                it.string(0)!!, it.string(1)!!, HabitCategory.valueOf(it.string(2)!!), HabitUnit.valueOf(it.string(3)!!),
+                it.long(4)!!, it.string(5)!!, it.long(7) ?: 0, it.double(6),
+            )
+        }
+    }
+
+    fun habitDays(habitId: String): Map<Long, Long> {
+        val d = dashboard.value ?: return emptyMap()
+        return Intervals.byDay(d.data.habits.filter { it.habitId == habitId }.map { it.interval })
+    }
+
+    fun createHabit(name: String, category: HabitCategory, unit: HabitUnit, color: Long, weeklyTargetHours: Double?) = io {
+        graph.habits.createHabit(name, category, unit, color, category.name.lowercase(), weeklyTargetHours)
+    }
+
+    fun startTimer(habitId: String) = io { graph.habits.start(habitId) }
+    fun stopTimer(sessionId: String) = io { graph.habits.stop(sessionId) }
+    fun archiveHabit(habitId: String) = io { graph.habits.archiveHabit(habitId, true) }
+
+    fun addManual(habitId: String, startMs: Long, endMs: Long, quantity: Double?, note: String?, tags: List<String>) = io {
+        graph.habits.addManual(habitId, startMs, endMs, quantity, note, tags)
+    }
+
+    // ---------- Настройки ----------
+
+    fun setting(key: String): String? = graph.settings[key]
+    fun saveSetting(key: String, value: String?) = io { graph.settings[key] = value?.trim()?.ifEmpty { null } }
+    fun saveSecret(key: String, value: String?) = io {
+        if (value.isNullOrBlank()) graph.vault.delete(key) else graph.vault.save(key, value.trim().encodeToByteArray())
+        platform.reloadCollectors()
+    }
+    fun hasSecret(key: String): Boolean = graph.vault.load(key) != null
+
+    // ---------- Белый список приложений (Android) ----------
+
+    val trackedApps = MutableStateFlow<Set<String>>(emptySet())
+
+    fun refreshTrackedApps() = io {
+        trackedApps.value = graph.sql.query("SELECT package_name FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0") { it.string(0)!! }.toSet()
+    }
+
+    fun setTracked(app: InstalledApp, enabled: Boolean) = io {
+        graph.writer.write {
+            upsert(
+                "tracked_app",
+                mapOf(
+                    "id" to Ids.androidApp(app.packageName), "package_name" to app.packageName, "label" to app.label,
+                    "category" to (if (app.isGame) AppCategory.GAME else AppCategory.READER).name,
+                    // Мобильная игра — это игра: её время попадает в «Игры» и сливается с ПК-версией по названию.
+                    "game_id" to if (app.isGame) graph.ingest.ensureGame(app.yearbook.ingest.GameKey(app.label, GamePlatform.ANDROID)) else null,
+                    "is_enabled" to enabled,
+                ),
+            )
+        }
+        trackedApps.value = if (enabled) trackedApps.value + app.packageName else trackedApps.value - app.packageName
+    }
+
+    // ---------- Правила распознавания игр (десктоп) ----------
+
+    val rules = MutableStateFlow<List<RuleItem>>(emptyList())
+
+    fun refreshRules() = io {
+        rules.value = graph.sql.query(
+            "SELECT r.id, r.match_kind, r.pattern, g.title, r.title_regex, r.is_ignore FROM game_rule r " +
+                "LEFT JOIN game g ON g.id = r.game_id WHERE r.is_deleted = 0 ORDER BY r.priority DESC, r.created_at",
+        ) { RuleItem(it.string(0)!!, GameMatchKind.valueOf(it.string(1)!!), it.string(2)!!, it.string(3), it.string(4), it.long(5) == 1L) }
+    }
+
+    /** Правило: процесс/путь/заголовок → игра с названием [title] (или название из группы [titleRegex]); [ignore] — исключение. */
+    fun addRule(kind: GameMatchKind, pattern: String, title: String?, titleRegex: String?, ignore: Boolean) = io {
+        val gameId = title?.takeIf { it.isNotBlank() && !ignore }?.let { graph.ingest.ensureGame(app.yearbook.ingest.GameKey(it.trim())) }
+        graph.writer.write {
+            upsert(
+                "game_rule",
+                mapOf(
+                    "id" to Ids.v7(graph.clock.nowMs()), "priority" to 10L, "match_kind" to kind.name, "pattern" to pattern.trim(),
+                    "title_regex" to titleRegex?.takeIf { it.isNotBlank() }, "game_id" to gameId, "is_ignore" to ignore,
+                ),
+            )
+        }
+        refreshRules()
+    }
+
+    fun deleteRule(id: String) = io { graph.writer.write { softDelete("game_rule", id) }; refreshRules() }
+
+    private fun io(block: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.Default) { block() }
+    }
+}

@@ -1,0 +1,181 @@
+package app.yearbook.analytics
+
+import app.yearbook.core.CivilDate
+import app.yearbook.core.Period
+import app.yearbook.domain.SessionSource
+import app.yearbook.sql.SqlPort
+
+class GameSessionRow(
+    val gameId: String, val title: String, val coverUrl: String?, val source: SessionSource,
+    val interval: Interval, val activeMs: Long?,
+)
+
+class HabitSessionRow(
+    val habitId: String, val name: String, val category: String, val colorArgb: Long,
+    val interval: Interval, val quantity: Double?,
+)
+
+class AppSessionRow(val appId: String, val label: String, val category: String, val interval: Interval)
+
+class PlayRow(
+    val playId: String, val trackId: String, val trackName: String, val albumId: String?, val albumName: String?,
+    val albumImage: String?, val contextId: String?, val contextName: String?, val contextType: String?,
+    val interval: Interval,
+)
+
+class TrackArtist(val trackId: String, val artistId: String, val artistName: String, val imageUrl: String?)
+
+class MalDeltaRow(
+    val mediaId: String, val title: String, val kind: String, val imageUrl: String?, val at: Long, val offsetMin: Int,
+    val deltaEpisodes: Int, val deltaChapters: Int, val deltaVolumes: Int, val averageEpisodeSec: Int?,
+)
+
+class SteamDailyDelta(val gameId: String, val date: CivilDate, val minutes: Long)
+
+/** Срез данных за период — вход для расчёта статистики и Wrapped. */
+class ActivityData(
+    val period: Period,
+    val games: List<GameSessionRow>,
+    val habits: List<HabitSessionRow>,
+    val apps: List<AppSessionRow>,
+    val plays: List<PlayRow>,
+    val trackArtists: Map<String, List<TrackArtist>>,
+    val artistGenres: Map<String, List<String>>,
+    val gameGenres: Map<String, List<String>>,
+    val mal: List<MalDeltaRow>,
+    val malGenres: Map<String, List<String>>,
+    val steamDaily: List<SteamDailyDelta>,
+)
+
+/**
+ * Загрузка среза за период одним проходом по индексам. Все запросы учитывают soft delete и
+ * merged_into_id (каноническая игра). Объём за год — десятки тысяч строк, это миллисекунды.
+ */
+class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Long) {
+
+    fun load(period: Period): ActivityData {
+        val now = nowMs()
+        val args = listOf(now, period.end, now, period.start)
+        val games = sql.query(
+            """
+            SELECT COALESCE(g.merged_into_id, g.id), COALESCE(cg.title, g.title), COALESCE(cg.cover_url, g.cover_url),
+                   s.source, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min, s.active_ms
+            FROM activity_session s
+            JOIN game g ON g.id = s.game_id
+            LEFT JOIN game cg ON cg.id = g.merged_into_id
+            WHERE s.kind = 'GAME' AND s.is_deleted = 0 AND g.is_hidden = 0
+              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+            """.trimIndent(),
+            args,
+        ) {
+            GameSessionRow(
+                it.string(0)!!, it.string(1)!!, it.string(2), SessionSource.valueOf(it.string(3)!!),
+                Interval(it.long(4)!!, it.long(5)!!, it.long(6)!!.toInt()), it.long(7),
+            )
+        }.map { it.clipTo(period) }
+
+        val habits = sql.query(
+            """
+            SELECT h.id, h.name, h.category, h.color_argb, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min, s.quantity
+            FROM activity_session s JOIN habit h ON h.id = s.habit_id
+            WHERE s.kind = 'HABIT' AND s.is_deleted = 0 AND h.is_deleted = 0
+              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+            """.trimIndent(),
+            args,
+        ) {
+            HabitSessionRow(
+                it.string(0)!!, it.string(1)!!, it.string(2)!!, it.long(3)!!,
+                Interval(it.long(4)!!, it.long(5)!!, it.long(6)!!.toInt()).clip(period), it.double(7),
+            )
+        }
+
+        val apps = sql.query(
+            """
+            SELECT a.id, a.label, a.category, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min
+            FROM activity_session s JOIN tracked_app a ON a.id = s.app_id
+            WHERE s.kind = 'APP' AND s.is_deleted = 0 AND a.game_id IS NULL
+              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+            """.trimIndent(),
+            args,
+        ) { AppSessionRow(it.string(0)!!, it.string(1)!!, it.string(2)!!, Interval(it.long(3)!!, it.long(4)!!, it.long(5)!!.toInt()).clip(period)) }
+
+        val plays = sql.query(
+            """
+            SELECT p.id, t.id, t.name, al.id, al.name, al.image_url, c.id, c.name, c.type,
+                   p.started_at, p.started_at + p.ms_played, p.utc_offset_min
+            FROM spotify_play p
+            JOIN track t ON t.id = p.track_id
+            LEFT JOIN album al ON al.id = t.album_id
+            LEFT JOIN playback_context c ON c.id = p.context_id
+            WHERE p.is_deleted = 0 AND p.started_at >= ? AND p.started_at < ?
+            """.trimIndent(),
+            listOf(period.start, period.end),
+        ) {
+            PlayRow(
+                it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3), it.string(4), it.string(5),
+                it.string(6), it.string(7), it.string(8), Interval(it.long(9)!!, it.long(10)!!, it.long(11)!!.toInt()),
+            )
+        }
+
+        val trackArtists = sql.query(
+            """
+            SELECT ta.track_id, a.id, a.name, a.image_url FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
+            WHERE ta.is_deleted = 0 AND ta.track_id IN (
+                SELECT track_id FROM spotify_play WHERE is_deleted = 0 AND started_at >= ? AND started_at < ?)
+            ORDER BY ta.track_id, ta.position
+            """.trimIndent(),
+            listOf(period.start, period.end),
+        ) { TrackArtist(it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3)) }.groupBy { it.trackId }
+
+        val artistGenres = linkGenres("artist_genre", "artist_id")
+        val gameGenres = linkGenres("game_genre", "game_id")
+        val malGenres = linkGenres("mal_media_genre", "media_id")
+
+        // Дельты считаются по всей истории (нужно предыдущее наблюдение), затем фильтруются по периоду.
+        val mal = sql.query(
+            """
+            SELECT * FROM (
+                SELECT o.media_id, m.title, m.kind, m.image_url, o.mal_updated_at, o.utc_offset_min,
+                       o.progress_episodes - LAG(o.progress_episodes, 1, CASE WHEN o.is_baseline THEN o.progress_episodes ELSE 0 END) OVER w,
+                       o.progress_chapters - LAG(o.progress_chapters, 1, CASE WHEN o.is_baseline THEN o.progress_chapters ELSE 0 END) OVER w,
+                       o.progress_volumes - LAG(o.progress_volumes, 1, CASE WHEN o.is_baseline THEN o.progress_volumes ELSE 0 END) OVER w,
+                       m.average_episode_sec
+                FROM mal_progress_observation o JOIN mal_media m ON m.id = o.media_id
+                WHERE o.is_deleted = 0
+                WINDOW w AS (PARTITION BY o.account_id, o.media_id ORDER BY o.mal_updated_at)
+            ) WHERE mal_updated_at >= ? AND mal_updated_at < ?
+            """.trimIndent(),
+            listOf(period.start, period.end),
+        ) {
+            MalDeltaRow(
+                it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3), it.long(4)!!, it.long(5)!!.toInt(),
+                it.long(6)!!.toInt(), it.long(7)!!.toInt(), it.long(8)!!.toInt(), it.long(9)?.toInt(),
+            )
+        }.filter { it.deltaEpisodes > 0 || it.deltaChapters > 0 || it.deltaVolumes > 0 }
+
+        val steamDaily = sql.query(
+            """
+            SELECT * FROM (
+                SELECT COALESCE(g.merged_into_id, g.id) AS gid, s.local_date AS d,
+                       s.playtime_forever_min - LAG(s.playtime_forever_min) OVER (
+                           PARTITION BY s.account_id, s.app_id ORDER BY s.local_date) AS delta
+                FROM steam_playtime_snapshot s JOIN game g ON g.id = s.game_id
+                WHERE s.is_deleted = 0
+            ) WHERE delta > 0 AND d >= ? AND d < ?
+            """.trimIndent(),
+            listOf(period.startDate.toString(), period.endDateExclusive.toString()),
+        ) { SteamDailyDelta(it.string(0)!!, CivilDate.parse(it.string(1)!!), it.long(2)!!) }
+
+        return ActivityData(period, games, habits, apps, plays, trackArtists, artistGenres, gameGenres, mal, malGenres, steamDaily)
+    }
+
+    private fun linkGenres(table: String, key: String): Map<String, List<String>> =
+        sql.query(
+            "SELECT l.$key, g.name FROM $table l JOIN genre g ON g.id = l.genre_id WHERE l.is_deleted = 0 AND g.is_deleted = 0",
+        ) { it.string(0)!! to it.string(1)!! }.groupBy({ it.first }, { it.second })
+
+    private fun GameSessionRow.clipTo(p: Period) =
+        GameSessionRow(gameId, title, coverUrl, source, interval.clip(p), activeMs)
+
+    private fun Interval.clip(p: Period) = copy(start = maxOf(start, p.start), end = minOf(end, p.end))
+}

@@ -1,0 +1,147 @@
+package app.yearbook.collector
+
+import app.yearbook.sync.LeaseManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
+
+enum class CollectorKind {
+    /** Опрос облачного API: нужна аренда, чтобы два устройства не тратили квоту одновременно. */
+    CLOUD_POLL,
+    /** Наблюдение за этим устройством (процессы, UsageStats): аренда не нужна. */
+    LOCAL_OBSERVE,
+}
+
+/** Условия, от которых зависит частота опроса. */
+data class HostState(val onBattery: Boolean = false, val gameRunning: Boolean = false, val userIdle: Boolean = false)
+
+/**
+ * Модульный источник данных. Каждый коллектор независим: его можно отключить в настройках,
+ * добавить новый — реализовать интерфейс и зарегистрировать в [CollectorHost].
+ */
+interface ActivityCollector {
+    val id: String
+    val kind: CollectorKind
+
+    /** Области аренды (по одной на аккаунт); пусто для LOCAL_OBSERVE. */
+    fun leaseScopes(): List<String> = emptyList()
+
+    fun interval(state: HostState): Duration
+
+    /** Вызывается один раз при старте хоста: восстановление открытых сессий и т. п. */
+    suspend fun start() {}
+
+    suspend fun collect()
+
+    suspend fun stop() {}
+}
+
+/** Ошибка с подсказкой, когда повторить (HTTP 429 Retry-After). */
+class RateLimitedException(val retryAfter: Duration, message: String) : Exception(message)
+
+/** Нет авторизации (токен отозван): коллектор ждёт повторного входа, UI показывает предупреждение. */
+class AuthRequiredException(message: String) : Exception(message)
+
+data class CollectorStatus(
+    val id: String,
+    val lastSuccessAt: Long? = null,
+    val lastError: String? = null,
+    val needsAuth: Boolean = false,
+    val skippedByLease: Boolean = false,
+)
+
+/**
+ * Хост коллекторов: свой цикл на каждый коллектор, аренда для облачных, экспоненциальный backoff
+ * на ошибки (до часа), уважение Retry-After. Один экземпляр на процесс-коллектор (демон или Android).
+ */
+class CollectorHost(
+    private val collectors: List<ActivityCollector>,
+    private val leases: LeaseManager,
+    private val nowMs: () -> Long,
+    private val state: () -> HostState = { HostState() },
+) {
+    private val _status = MutableStateFlow(collectors.associate { it.id to CollectorStatus(it.id) })
+    val status: StateFlow<Map<String, CollectorStatus>> = _status
+    private val jobs = ArrayList<Job>()
+    private val wakeups = HashMap<String, MutableStateFlow<Int>>()
+
+    fun start(scope: CoroutineScope) {
+        for (c in collectors) {
+            val wake = MutableStateFlow(0).also { wakeups[c.id] = it }
+            jobs += scope.launch {
+                runCatching { c.start() }.onFailure { update(c.id) { s -> s.copy(lastError = it.message) } }
+                var failures = 0
+                while (isActive) {
+                    val pause = try {
+                        runOnce(c)
+                        failures = 0
+                        c.interval(state())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RateLimitedException) {
+                        update(c.id) { it.copy(lastError = e.message) }
+                        e.retryAfter
+                    } catch (e: AuthRequiredException) {
+                        update(c.id) { it.copy(lastError = e.message, needsAuth = true) }
+                        1.hours
+                    } catch (e: Exception) {
+                        failures++
+                        update(c.id) { it.copy(lastError = e.message ?: e::class.simpleName) }
+                        backoff(failures)
+                    }
+                    sleepOrWake(pause, wake)
+                }
+            }
+        }
+    }
+
+    /** Внеочередной запуск коллектора (кнопка «Обновить», событие окна Spotify). */
+    fun poke(id: String) { wakeups[id]?.let { it.value = it.value + 1 } }
+
+    suspend fun runOnce(c: ActivityCollector) {
+        if (c.kind == CollectorKind.CLOUD_POLL) {
+            val scopes = c.leaseScopes()
+            if (scopes.isNotEmpty() && scopes.none { leases.tryAcquire(it) }) {
+                update(c.id) { it.copy(skippedByLease = true) }
+                return
+            }
+        }
+        c.collect()
+        update(c.id) { it.copy(lastSuccessAt = nowMs(), lastError = null, needsAuth = false, skippedByLease = false) }
+    }
+
+    suspend fun stop() {
+        jobs.forEach { it.cancel() }
+        collectors.forEach { runCatching { it.stop() } }
+    }
+
+    private suspend fun sleepOrWake(pause: Duration, wake: MutableStateFlow<Int>) {
+        val start = wake.value
+        var left = pause
+        val step = 1.seconds
+        while (left > Duration.ZERO && wake.value == start) {
+            val d = if (left < step) left else step
+            delay(d)
+            left -= d
+        }
+    }
+
+    private fun update(id: String, f: (CollectorStatus) -> CollectorStatus) {
+        _status.value = _status.value.toMutableMap().also { it[id] = f(it.getValue(id)) }
+    }
+
+    companion object {
+        fun backoff(failures: Int): Duration {
+            val seconds = 30L shl (failures - 1).coerceIn(0, 7)
+            return minOf(seconds, 3600L).seconds
+        }
+    }
+}

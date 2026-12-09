@@ -1,0 +1,4 @@
+-dontwarn org.slf4j.**
+-dontwarn io.ktor.**
+-dontwarn java.lang.management.**
+-keep class app.yearbook.android.** { *; }

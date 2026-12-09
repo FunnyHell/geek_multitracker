@@ -1,0 +1,118 @@
+import app.yearbook.domain.HabitCategory;
+import app.yearbook.domain.HabitUnit;
+import app.yearbook.domain.SessionKind;
+import app.yearbook.domain.SessionSource;
+import kotlin.Boolean;
+
+-- Синхронизируемая. Ручные привычки и активности: книги, учёба, тренировки, пет-проекты, своё.
+CREATE TABLE habit (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    category TEXT AS HabitCategory NOT NULL,
+    unit TEXT AS HabitUnit NOT NULL,
+    color_argb INTEGER NOT NULL,
+    icon TEXT NOT NULL,
+    weekly_target REAL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_archived INTEGER AS Boolean NOT NULL DEFAULT 0
+);
+
+-- Синхронизируемая. Единая таблица сессий: игры (процесс / Steam presence), Android-приложения, привычки.
+-- Запущенный таймер — это просто строка с ended_at IS NULL: он переживает закрытие окна,
+-- перезагрузку и виден на других устройствах после синхронизации.
+-- Сырые сессии разных источников НЕ сливаются при записи: дедупликация — объединение интервалов в аналитике.
+CREATE TABLE activity_session (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    kind TEXT AS SessionKind NOT NULL,
+    source TEXT AS SessionSource NOT NULL,
+    game_id TEXT REFERENCES game(id),
+    app_id TEXT REFERENCES tracked_app(id),
+    habit_id TEXT REFERENCES habit(id),
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    utc_offset_min INTEGER NOT NULL,
+    active_ms INTEGER,
+    quantity REAL,
+    note TEXT,
+    raw_label TEXT,
+    CHECK (
+        (kind = 'GAME'  AND game_id IS NOT NULL AND habit_id IS NULL) OR
+        (kind = 'APP'   AND app_id IS NOT NULL AND habit_id IS NULL) OR
+        (kind = 'HABIT' AND habit_id IS NOT NULL AND game_id IS NULL AND app_id IS NULL)
+    ),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE INDEX session_time ON activity_session(started_at);
+CREATE INDEX session_game ON activity_session(game_id, started_at) WHERE game_id IS NOT NULL;
+CREATE INDEX session_habit ON activity_session(habit_id, started_at) WHERE habit_id IS NOT NULL;
+CREATE INDEX session_open ON activity_session(device_id) WHERE ended_at IS NULL;
+
+-- Синхронизируемая. Теги сессий (ручной трекер). id = UUIDv5("tag:<normalized_name>"), иначе одинаковые теги,
+-- созданные на двух устройствах, нарушили бы UNIQUE(name) при синхронизации.
+CREATE TABLE tag (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    name TEXT NOT NULL UNIQUE,
+    color_argb INTEGER
+);
+
+-- Синхронизируемая. id = UUIDv5("session-tag:<session_id>:<tag_id>").
+CREATE TABLE session_tag (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    session_id TEXT NOT NULL REFERENCES activity_session(id),
+    tag_id TEXT NOT NULL REFERENCES tag(id),
+    UNIQUE (session_id, tag_id)
+);
+
+-- LOCAL-ONLY. Пульс открытых сессий коллектора процессов. Пишется часто, поэтому не попадает в change_log.
+-- После аварийного завершения демона открытые сессии закрываются по last_seen_at.
+CREATE TABLE session_heartbeat (
+    session_id TEXT NOT NULL PRIMARY KEY REFERENCES activity_session(id),
+    last_seen_at INTEGER NOT NULL,
+    active_ms INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+runningTimers:
+SELECT s.*, h.name AS habit_name, h.color_argb
+FROM activity_session s
+JOIN habit h ON h.id = s.habit_id
+WHERE s.kind = 'HABIT' AND s.ended_at IS NULL AND s.is_deleted = 0;
+
+openSessionsOfDevice:
+SELECT * FROM activity_session
+WHERE device_id = ? AND ended_at IS NULL AND is_deleted = 0 AND source IN ('PROCESS', 'ANDROID_USAGE');
+
+closeSession:
+UPDATE activity_session
+SET ended_at = :endedAt, active_ms = :activeMs, updated_at = :hlc
+WHERE id = :id;
+
+touchHeartbeat:
+INSERT INTO session_heartbeat(session_id, last_seen_at, active_ms) VALUES (?, ?, ?)
+ON CONFLICT(session_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, active_ms = excluded.active_ms;
+
+-- Сессии игр за период с каноническим id игры (учёт merged_into_id).
+gameSessionsInRange:
+SELECT COALESCE(g.merged_into_id, g.id) AS canonical_game_id, s.source, s.started_at,
+       COALESCE(s.ended_at, :now) AS ended_at, s.utc_offset_min, s.active_ms
+FROM activity_session s
+JOIN game g ON g.id = s.game_id
+WHERE s.kind = 'GAME' AND s.is_deleted = 0
+  AND s.started_at < :rangeEnd AND COALESCE(s.ended_at, :now) > :rangeStart
+ORDER BY canonical_game_id, s.started_at;
