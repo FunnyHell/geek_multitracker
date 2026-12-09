@@ -166,6 +166,7 @@ class AppGraph(
 
     /** Кэш ответов внешних каталогов (общий для всех страниц). */
     val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }
+    val shikimori by lazy { app.yearbook.collector.mal.Shikimori(http, metaCache) }
     val music by lazy { app.yearbook.collector.music.MusicCatalog(http, metaCache) }
 
     val gameCatalog: app.yearbook.collector.metadata.GameCatalog by lazy {

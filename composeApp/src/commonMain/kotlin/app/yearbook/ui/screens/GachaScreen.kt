@@ -84,7 +84,7 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
             Column {
                 Text(Fmt.grouped(total.toLong()), style = app.yearbook.ui.theme.NumberStyle)
                 Text(
-                    "круток · ≈${Fmt.grouped(total * 160L)} ${if (g == HoyoGame.GENSHIN) "камней истока" else if (g == HoyoGame.STAR_RAIL) "звёздного нефрита" else "полихрома"}",
+                    "круток · ≈${Fmt.grouped(total * 160L)} ${g.currency}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -117,6 +117,7 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
         }
     }
     SectionCard("Импорт истории круток") {
+        EmptyHint("Поддерживаются: " + HoyoGame.entries.joinToString(", ") { it.title } + ". " + HoyoGame.UNSUPPORTED)
         EmptyHint("Откройте в игре историю круток — после этого ссылка на неё действует около суток. HoYoverse отдаёт только последние 6 месяцев, поэтому импортируйте хотя бы раз в полгода: старое сохраняется здесь.")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (vm.platform.isDesktop) Button(enabled = !busy, onClick = {

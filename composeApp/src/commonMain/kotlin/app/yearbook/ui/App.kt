@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import app.yearbook.ui.screens.MediaScreen
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -95,6 +96,11 @@ fun YearbookApp(vm: AppViewModel) {
     val mode by vm.themeMode.collectAsState()
     val palette by vm.palette.collectAsState()
     YearbookTheme(mode, palette, dynamic = vm.platform::dynamicColors) {
+        val bg = MaterialTheme.colorScheme.background
+        val fg = MaterialTheme.colorScheme.onBackground
+        androidx.compose.runtime.LaunchedEffect(bg, fg) {
+            vm.platform.onThemeColors(bg.toArgb(), fg.toArgb(), bg.luminance() < 0.5f)
+        }
         var destination by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
         val width = currentWidthClass()
         val compact = width == WidthClass.COMPACT

@@ -29,8 +29,13 @@ typealias MalRef = Entity.Mal
 
 class EntityNav {
     val stack = mutableStateListOf<Entity>()
+    /** Закрытые кнопкой «назад» — для «вперёд» (боковые кнопки мыши), как в браузере. */
+    private val forwardStack = mutableStateListOf<Entity>()
     val current: Entity? get() = stack.lastOrNull()
-    fun open(e: Entity) { if (stack.lastOrNull() != e) stack += e }
-    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-    fun clear() = stack.clear()
+    fun open(e: Entity) {
+        if (stack.lastOrNull() != e) { stack += e; forwardStack.clear() }
+    }
+    fun back() { if (stack.isNotEmpty()) forwardStack += stack.removeAt(stack.lastIndex) }
+    fun forward() { if (forwardStack.isNotEmpty()) stack += forwardStack.removeAt(forwardStack.lastIndex) }
+    fun clear() { stack.clear(); forwardStack.clear() }
 }

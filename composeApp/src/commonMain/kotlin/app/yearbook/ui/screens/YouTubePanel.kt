@@ -139,6 +139,7 @@ private fun SourcesCard(vm: AppViewModel, onChanged: () -> Unit) {
             Step(2, "«Все данные YouTube включены» → оставьте только «история»; «Несколько форматов» → история: JSON")
             Step(3, "Создайте экспорт, скачайте архив и распакуйте: …/YouTube и YouTube Music/история/watch-history.json")
             LinkButton(vm, "Открыть Google Takeout", "https://takeout.google.com/")
+            EmptyHint("На ПК файл можно просто перетащить в окно приложения.")
             EmptyHint("В Takeout нет длительности: каждый просмотр считается как 4 минуты. Повторный импорт не создаёт дублей.")
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

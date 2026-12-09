@@ -5,6 +5,9 @@ import app.yearbook.collector.steam.SteamIdParser
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -133,11 +136,18 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override suspend fun installedApps(): List<app.yearbook.ui.InstalledApp> = withContext(Dispatchers.IO) { InstalledAppsScanner.scan() }
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
     override val hasTray = true
+    override fun onThemeColors(background: Int, onBackground: Int, dark: Boolean) {
+        MainWindow.colors = Triple(background, onBackground, dark)
+        MainWindow.window?.let { WindowChrome.apply(it, background, onBackground, dark) }
+    }
     override fun applyAutostart() { runCatching { daemon.call("POST", "/autostart") } }
     override val backupDir: String get() = File(DataDir.path, "backups").apply { mkdirs() }.absolutePath
     override fun deleteFile(path: String) { File(path).delete() }
     override fun openFolder(path: String) { runCatching { Desktop.getDesktop().open(File(path)) } }
-    override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) { GachaUrlFinder.find() }
+    override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) {
+        // Берём ту игру, которую открывали последней: HoYo-кэш или лог Wuthering Waves.
+        GachaUrlFinder.find() ?: GachaUrlFinder.findWuwa()
+    }
     override suspend fun pickTextFile(title: String, extension: String): String? = withContext(Dispatchers.IO) {
         val dialog = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
         dialog.setFilenameFilter { _, name -> name.endsWith(".$extension", ignoreCase = true) }
@@ -170,6 +180,7 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
 }
 
 fun main() {
+    SystemProxy.install()
     val dataDir = DataDir.path
     // PID окна: демон по нему понимает, что UI уже открыт, и не запускает второй экземпляр.
     File(dataDir, "ui.pid").apply { writeText(ProcessHandle.current().pid().toString()); deleteOnExit() }
@@ -224,9 +235,29 @@ fun main() {
             icon = appIcon,
         ) {
             window.minimumSize = java.awt.Dimension(380, 560)
-            YearbookApp(vm)
+            MainWindow.window = window
+            MainWindow.colors?.let { (bg, fg, dark) -> WindowChrome.apply(window, bg, fg, dark) }
+            WindowInput(vm, window) {
+                YearbookApp(vm)
+                val toast by vm.toast.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(toast) { if (toast != null && !toast!!.endsWith("…")) { delay(6_000); vm.toast.value = null } }
+                toast?.let { t ->
+                    androidx.compose.material3.Surface(
+                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(24.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
+                        shadowElevation = 6.dp,
+                    ) { androidx.compose.material3.Text(t, modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) }
+                }
+            }
         }
     }
+}
+
+/** Окно приложения и последние цвета темы (заголовок красится после создания окна и при смене темы). */
+object MainWindow {
+    @Volatile var window: androidx.compose.ui.awt.ComposeWindow? = null
+    @Volatile var colors: Triple<Int, Int, Boolean>? = null
 }
 
 /** Запуск демона, если UI открыли напрямую (без трея): исполняемый файл лежит рядом или указан свойством. */

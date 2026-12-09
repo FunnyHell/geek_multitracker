@@ -91,6 +91,8 @@ interface Platform {
     val backupDir: String? get() = null
     fun deleteFile(path: String) = Unit
     fun openFolder(path: String) = Unit
+    /** Цвета темы изменились — ПК красит под них заголовок окна. */
+    fun onThemeColors(background: Int, onBackground: Int, dark: Boolean) = Unit
 }
 
 /** Найденное общим поиском. */
@@ -188,40 +190,21 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     /** Любая синхронизируемая запись меняет change_log — это и есть сигнал «данные изменились». */
     private val dbChanges = graph.database.syncQueries.versionVector().asFlow().map { }.onStart { emit(Unit) }
 
+    /** Короткое сообщение поверх окна (результат перетаскивания файла и т. п.). */
+    val toast = MutableStateFlow<String?>(null)
+
+    /** Перетащенный в окно JSON: история YouTube из Takeout. */
+    fun importDroppedJson(name: String, text: String) = io {
+        toast.value = "Импорт $name…"
+        toast.value = runCatching {
+            check("titleUrl" in text || "\"header\"" in text) { "это не watch-history.json из Google Takeout" }
+            val n = graph.youtube.importTakeout(text)
+            "YouTube: добавлено просмотров — $n"
+        }.getOrElse { "$name: ${it.message}" }
+    }
+
     val backups by lazy { app.yearbook.backup.BackupManager(graph.sql, graph.settings, graph.clock, platform::deleteFile) }
 
-    init {
-        // Автокопия базы раз в неделю — через минуту после запуска, чтобы не тормозить старт.
-        io {
-            kotlinx.coroutines.delay(60_000)
-            platform.backupDir?.let { dir -> runCatching { backups.autoBackupIfDue(dir) } }
-        }
-    }
-
-    init {
-        viewModelScope.launch {
-            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p -> dashboard.value = compute(p) }
-        }
-        viewModelScope.launch {
-            dbChanges.collect {
-                val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
-                timers.value = t
-                platform.onTimersChanged(t)
-                habits.value = withContext(Dispatchers.Default) { loadHabits() }
-                withContext(Dispatchers.Default) {
-                    malAnime.value = loadMal(MediaKind.ANIME)
-                    malManga.value = loadMal(MediaKind.MANGA)
-                    dataStart.value = loadDataStart()
-                    allTimeGames.value = loadAllTimeGames()
-                }
-            }
-        }
-        viewModelScope.launch {
-            // Часы для идущих таймеров — только пока окно видно.
-            visible.collectLatest { shown -> while (shown && isActive) { now.value = graph.clock.nowMs(); delay(1_000) } }
-        }
-        checkNewApps()
-    }
 
     private suspend fun compute(choice: PeriodChoice): Dashboard = withContext(Dispatchers.Default) {
         val data = graph.analytics.load(choice.period)
@@ -289,8 +272,15 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     private fun catalog() = graph.malCatalog() ?: error("Нужен Client ID MyAnimeList — подключите MAL в настройках")
 
+    /** Поиск тайтлов: по-русски — через Shikimori (те же id, что на MAL), иначе — MAL. */
     suspend fun malSearch(kind: MediaKind, query: String): List<app.yearbook.collector.mal.MalSearchHit> =
-        withContext(Dispatchers.Default) { catalog().search(kind, query) }
+        withContext(Dispatchers.Default) {
+            if (app.yearbook.collector.mal.Shikimori.hasCyrillic(query)) {
+                graph.shikimori.search(kind, query).map {
+                    app.yearbook.collector.mal.MalSearchHit(kind, it.malId, it.russian ?: it.name, it.name, it.imageUrl, null, it.year, null, null)
+                }
+            } else catalog().search(kind, query)
+        }
 
     suspend fun malDetails(kind: MediaKind, malId: Long): app.yearbook.collector.mal.MalDetails =
         withContext(Dispatchers.Default) { catalog().details(kind, malId) }
@@ -614,6 +604,40 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
     fun deleteRule(id: String) = io { graph.writer.write { softDelete("game_rule", id) }; refreshRules() }
+
+    // Блоки init — в конце класса: корутины на Main.immediate стартуют сразу и должны видеть все поля уже созданными.
+    init {
+        // Автокопия базы раз в неделю — через минуту после запуска, чтобы не тормозить старт.
+        io {
+            kotlinx.coroutines.delay(60_000)
+            platform.backupDir?.let { dir -> runCatching { backups.autoBackupIfDue(dir) } }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p -> dashboard.value = compute(p) }
+        }
+        viewModelScope.launch {
+            dbChanges.collect {
+                val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
+                timers.value = t
+                platform.onTimersChanged(t)
+                habits.value = withContext(Dispatchers.Default) { loadHabits() }
+                withContext(Dispatchers.Default) {
+                    malAnime.value = loadMal(MediaKind.ANIME)
+                    malManga.value = loadMal(MediaKind.MANGA)
+                    dataStart.value = loadDataStart()
+                    allTimeGames.value = loadAllTimeGames()
+                }
+            }
+        }
+        viewModelScope.launch {
+            // Часы для идущих таймеров — только пока окно видно.
+            visible.collectLatest { shown -> while (shown && isActive) { now.value = graph.clock.nowMs(); delay(1_000) } }
+        }
+        checkNewApps()
+    }
 
     private fun io(block: suspend () -> Unit) {
         viewModelScope.launch(Dispatchers.Default) { block() }

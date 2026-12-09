@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +128,7 @@ fun SearchPage(vm: AppViewModel, initial: String) {
                     r.isEmpty() -> EmptyHint("Ничего не найдено")
                     else -> r.filter { filter == null || it.kind == filter }.forEach { HitRow(vm, it) }
                 }
+                if (r != null) catalogErrors.collectAsState().value.forEach { EmptyHint("Не ответил каталог — $it") }
             } else if (local.isEmpty()) EmptyHint("Начните вводить название")
         }
     }
@@ -148,11 +150,18 @@ private fun HitRow(vm: AppViewModel, h: SearchHit) {
     HorizontalDivider()
 }
 
+/** Ошибки каталогов последнего поиска — показываются под результатами, а не глотаются молча. */
+internal val catalogErrors = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
+
 internal suspend fun AppViewModel.searchCatalogs(query: String): List<SearchHit> = coroutineScope {
-    val anime = async { runCatching { malSearch(MediaKind.ANIME, query) }.getOrDefault(emptyList()) }
-    val manga = async { runCatching { malSearch(MediaKind.MANGA, query) }.getOrDefault(emptyList()) }
-    val movies = async { runCatching { tmdbSearch(query) }.getOrDefault(emptyList()) }
-    anime.await().take(6).map { SearchHit(Entity.Mal(MediaKind.ANIME, it.malId), it.title, "Аниме", it.imageUrl) } +
-        manga.await().take(6).map { SearchHit(Entity.Mal(MediaKind.MANGA, it.malId), it.title, "Манга", it.imageUrl) } +
-        movies.await().take(8)
+    val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+    fun <T> safe(name: String, r: Result<List<T>>) = r.getOrElse { errors += "$name: ${it.message ?: it::class.simpleName}"; emptyList() }
+    val anime = async { safe("Аниме", runCatching { malSearch(MediaKind.ANIME, query) }) }
+    val manga = async { safe("Манга", runCatching { malSearch(MediaKind.MANGA, query) }) }
+    val movies = async { safe("TMDB", runCatching { tmdbSearch(query) }) }
+    val a = anime.await(); val m = manga.await(); val f = movies.await()
+    catalogErrors.value = errors.distinct()
+    a.take(6).map { SearchHit(Entity.Mal(MediaKind.ANIME, it.malId), it.title, "Аниме", it.imageUrl) } +
+        m.take(6).map { SearchHit(Entity.Mal(MediaKind.MANGA, it.malId), it.title, "Манга", it.imageUrl) } +
+        f.take(8)
 }

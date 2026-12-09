@@ -10,7 +10,25 @@ import java.io.File
 object GachaUrlFinder {
     private val DATA_DIR = Regex("""([A-Za-z]:[\/][^\r\n:]*?_Data)[\/]""")
 
+    /** Wuthering Waves: ссылка в Client.log внутри папки игры; ищем папку игры на всех дисках (2 уровня). */
+    private fun wuwaLogs(): List<File> {
+        val roots = File.listRoots().toList() + listOfNotNull(System.getenv("ProgramFiles"), System.getenv("ProgramFiles(x86)")).map(::File)
+        val gameDirs = roots.flatMap { r ->
+            val lvl1 = r.listFiles().orEmpty().filter { it.isDirectory }
+            lvl1 + lvl1.filter { it.name.contains("Games", true) || it.name.contains("Kuro", true) || it.name.contains("Wuthering", true) }
+                .flatMap { it.listFiles().orEmpty().filter(File::isDirectory) }
+        }.filter { it.name.contains("Wuthering", true) || it.name.contains("WutheringWaves", true) }
+        return gameDirs.flatMap { d ->
+            listOf("Wuthering Waves Game/Client/Saved/Logs/Client.log", "Client/Saved/Logs/Client.log").map { File(d, it) }
+        }.filter { it.isFile }
+    }
+
+    fun findWuwa(): String? = wuwaLogs().sortedByDescending { it.lastModified() }.firstNotNullOfOrNull { f ->
+        runCatching { HoyoGame.findUrl(f.readText()) }.getOrNull()?.takeIf { HoyoGame.ofUrl(it) == HoyoGame.WUWA }
+    }
+
     fun find(game: HoyoGame? = null): String? {
+        if (game == HoyoGame.WUWA) return findWuwa()
         val localLow = File(System.getProperty("user.home"), "AppData/LocalLow")
         return (game?.let(::listOf) ?: HoyoGame.entries).flatMap { g -> g.logs.map { File(localLow, it) } }
             .filter { it.isFile }
@@ -21,6 +39,7 @@ object GachaUrlFinder {
                     .maxByOrNull { it.lastModified() }
             }
             .sortedByDescending { it.lastModified() }
+
             .firstNotNullOfOrNull { f ->
                 // Игра держит файл открытым — читаем копию.
                 val tmp = File.createTempFile("yearbook", ".cache")

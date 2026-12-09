@@ -11,6 +11,12 @@ import app.yearbook.sql.SqlPort
 import app.yearbook.sync.SyncWriter
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -19,6 +25,7 @@ import kotlinx.serialization.json.Json
 enum class Banner(val title: String, val hardPity: Int) {
     CHARACTER("Персонажи (ивент)", 90), WEAPON("Оружие / конусы / амплификаторы", 80), STANDARD("Стандартный", 90),
     CHRONICLED("Хроники", 90), NOVICE("Новичка", 50), BANGBOO("Банбу", 80),
+    STANDARD_WEAPON("Стандартное оружие", 80), NOVICE_SELECT("Новичка (выбор)", 80),
 }
 
 /**
@@ -58,7 +65,25 @@ enum class HoyoGame(
         listOf("miHoYo/ZenlessZoneZero/Player.log", "miHoYo/绝区零/Player.log"),
         setOf("Grace", "Koleda", "Lycaon", "Nekomata", "Rina", "Soldier 11"),
         4,
+    ),
+
+    /** Kuro Games: ссылка на историю «Созывов» пишется в Client.log в папке игры; запрос — POST, без страниц. */
+    WUWA(
+        "Wuthering Waves",
+        listOf(
+            "1" to Banner.CHARACTER, "2" to Banner.WEAPON, "3" to Banner.STANDARD, "4" to Banner.STANDARD_WEAPON,
+            "5" to Banner.NOVICE, "6" to Banner.NOVICE_SELECT,
+        ),
+        "cardPoolType",
+        emptyList(),
+        setOf("Verina", "Encore", "Calcharo", "Lingyang", "Jianxin"),
+        5,
     );
+
+    /** Валюта одной крутки (для оценки потраченного). */
+    val currency: String get() = when (this) {
+        GENSHIN -> "камней истока"; STAR_RAIL -> "звёздного нефрита"; ZZZ -> "полихрома"; WUWA -> "астритов"
+    }
 
     companion object {
         /** Игра по адресу ссылки: hk4e — Genshin, hkrpg — Star Rail, nap — ZZZ. */
@@ -66,13 +91,20 @@ enum class HoyoGame(
             "hk4e" in url -> GENSHIN
             "hkrpg" in url -> STAR_RAIL
             "nap" in url -> ZZZ
+            "aki-gm" in url || "aki-game" in url -> WUWA
             else -> null
         }
+
+        private val WUWA_URL = Regex("""https://aki-gm-resources[^\s"'<>\u0000]*?/aki/gacha/index\.html#/record\?[^\s"'<>\u0000]+""")
+
+        /** Игры, историю которых можно импортировать, и почему некоторых нет. */
+        const val UNSUPPORTED = "Reverse: 1999 и Arknights: Endfield пока нет: их ссылку на историю можно получить только перехватом трафика игры или токеном аккаунта (Endfield с версии 1.1 перестал писать её в лог)."
 
         private val URL = Regex("""https://[^\s"'<>\u0000]+?/getGachaLog\?[^\s"'<>\u0000]+""")
 
         /** Последняя ссылка на историю круток в тексте (кэш браузера игры или то, что вставил пользователь). */
-        fun findUrl(text: String): String? = URL.findAll(text).lastOrNull()?.value?.takeIf { "authkey=" in it }
+        fun findUrl(text: String): String? =
+            URL.findAll(text).lastOrNull()?.value?.takeIf { "authkey=" in it } ?: WUWA_URL.findAll(text).lastOrNull()?.value
     }
 }
 
@@ -95,8 +127,9 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
 
     suspend fun import(rawUrl: String, onProgress: (String) -> Unit = {}): ImportResult {
         val url = HoyoGame.findUrl(rawUrl) ?: rawUrl.trim().takeIf { it.startsWith("https://") && "authkey=" in it }
-            ?: error("Это не ссылка на историю круток (нет authkey)")
+            ?: error("Это не ссылка на историю круток")
         val game = HoyoGame.ofUrl(url) ?: error("Не удалось определить игру по ссылке")
+        if (game == HoyoGame.WUWA) return importWuwa(url, onProgress)
         val base = url.substringBefore('?')
         val params = url.substringAfter('?').split('&').filter { '=' in it }
             .associate { it.substringBefore('=') to it.substringAfter('=') }
@@ -149,6 +182,58 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
             }
         }
         return ImportResult(game, uid ?: "", added)
+    }
+
+    /**
+     * Wuthering Waves: из ссылки `…/record?svr_id=&player_id=&record_id=&resources_id=&svr_area=&lang=` — POST на gmserver-api.
+     * Ответ — все записи баннера (за ~полгода) без id; id строим из времени и порядка внутри одной секунды (10 круток разом).
+     */
+    private suspend fun importWuwa(url: String, onProgress: (String) -> Unit): ImportResult {
+        val q = url.substringAfter("#/record?").split('&').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        val player = q["player_id"] ?: error("в ссылке нет player_id")
+        val server = q["svr_id"] ?: error("в ссылке нет svr_id")
+        val record = q["record_id"] ?: error("в ссылке нет record_id")
+        val api = if (q["svr_area"] == "cn" || "aki-game.com" in url) "https://gmserver-api.aki-game2.com" else "https://gmserver-api.aki-game2.net"
+        val game = HoyoGame.WUWA
+        val offsetMin = 8 * 60 // время в ответе — по серверу; точный пояс API не сообщает
+        var added = 0
+        for ((code, banner) in game.banners) {
+            onProgress("${game.title}: ${banner.title}…")
+            val body = buildJsonObject {
+                put("playerId", player); put("serverId", server); put("recordId", record)
+                put("cardPoolId", q["resources_id"].orEmpty()); put("cardPoolType", code.toInt()); put("languageCode", "en")
+            }.toString()
+            val r = http.post("$api/gacha/record/query") { contentType(ContentType.Application.Json); setBody(body) }
+            val j = Json.parseToJsonElement(r.bodyAsText())
+            if ((j["code"].long ?: -1) != 0L) error("Kuro Games: ${j["message"].str ?: "ошибка"} — ссылка живёт ~1 ч, откройте историю «Созывов» заново")
+            // Новые сверху → разворачиваем, нумеруем внутри одной секунды.
+            val items = j["data"].list.reversed()
+            val perSecond = HashMap<String, Int>()
+            val pulls = items.map {
+                val time = it["time"].str.orEmpty()
+                val n = (perSecond[time] ?: 0) + 1
+                perSecond[time] = n
+                val digits = time.filter(Char::isDigit)
+                GachaPull("$digits${n.toString().padStart(4, '0')}", banner, it["name"].str.orEmpty(), it["resourceType"].str.orEmpty(),
+                    (it["qualityLevel"].long ?: 3).toInt(), parseTime(time, offsetMin))
+            }
+            val known = sql.query("SELECT pull_id FROM gacha_pull WHERE game = ? AND uid = ? AND banner_type = ?", listOf(game.name, player, banner.name)) { it.string(0)!! }.toSet()
+            val fresh = pulls.filter { it.id !in known }
+            if (fresh.isNotEmpty()) writer.write {
+                fresh.forEach { p ->
+                    upsert(
+                        "gacha_pull",
+                        mapOf(
+                            "id" to Ids.v5("gacha:${game.name}:$player:${banner.name}:${p.id}"), "game" to game.name, "uid" to player, "pull_id" to p.id,
+                            "banner_type" to banner.name, "item_name" to p.name, "item_type" to p.type, "rarity" to p.rarity.toLong(), "pulled_at" to p.at,
+                        ),
+                    )
+                }
+            }
+            added += fresh.size
+            delay(300)
+        }
+        return ImportResult(game, player, added)
     }
 
     /** У ZZZ S=4, A=3, B=2 — приводим к привычным 5/4/3. */

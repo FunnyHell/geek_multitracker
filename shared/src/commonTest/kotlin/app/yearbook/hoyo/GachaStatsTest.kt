@@ -38,4 +38,12 @@ class GachaStatsTest {
         assertEquals(HoyoGame.GENSHIN, HoyoGame.ofUrl(url))
         assertEquals(true, url.endsWith("lang=ru"))
     }
+
+    @Test
+    fun findsWuwaUrlInLog() {
+        val log = "[2024] LogTemp: https://aki-gm-resources-oversea.aki-game.net/aki/gacha/index.html#/record?svr_id=abc&player_id=700&lang=en&gacha_id=4&gacha_type=6&svr_area=global&record_id=r1&resources_id=x more"
+        val url = HoyoGame.findUrl(log)!!
+        assertEquals(HoyoGame.WUWA, HoyoGame.ofUrl(url))
+        assertEquals(true, url.endsWith("resources_id=x"))
+    }
 }
