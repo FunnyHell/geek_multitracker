@@ -104,8 +104,17 @@ fun MoviesScreen(vm: AppViewModel, width: WidthClass) {
         )
     }
     var sort by remember { mutableStateOf(sorts.first()) }
+    var youtube by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PeriodBar(vm)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(!youtube, { youtube = false }, label = { Text("Фильмы и сериалы") })
+            FilterChip(youtube, { youtube = true }, label = { Text("YouTube") })
+        }
+        if (youtube) {
+            YouTubePanel(vm)
+            return@Column
+        }
         if (!vm.graph.tmdb.available) SectionCard("Нужен ключ TMDB") {
             EmptyHint("Фильмы и сериалы берутся из TMDB. Ключ бесплатный: Настройки → Фильмы и сериалы.")
         }

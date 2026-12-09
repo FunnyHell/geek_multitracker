@@ -73,10 +73,10 @@
 
 ## YouTube и YouTube Music
 YouTube Data API историю просмотров не отдаёт (закрыто с 2016).
-- [ ] Импорт Google Takeout (`watch-history.json`): и YouTube, и YouTube Music, с датами → сессии (длительность — из API videos.list по ключу, кэш).
-- [ ] ПК: браузеры публикуют «сейчас играет» в системные медиаконтролы Windows (SMTC) — демон/UI читает title/artist/источник
+- [x] Импорт Google Takeout (`watch-history.json`): и YouTube, и YouTube Music, с датами → сессии (длительность — из API videos.list по ключу, кэш).
+- [x] ПК (сделано по заголовкам вкладок браузера, без SMTC — работает в любом браузере; SMTC — позже для точных пауз): браузеры публикуют «сейчас играет» в системные медиаконтролы Windows (SMTC) — демон/UI читает title/artist/источник
       → живой трекинг YT Music и видео YouTube.
-- [ ] Android: NotificationListener + MediaSession (как скробблеры) — YT Music, YouTube, Яндекс Музыка; время приложения YouTube — из UsageStats.
+- [x] Android: NotificationListener + MediaSession (как скробблеры) — YT Music, YouTube, Яндекс Музыка; время приложения YouTube — из UsageStats.
 - [ ] Last.fm (опционально): у многих уже есть скробблинг — импорт истории по нику.
 
 ## Кэш и бэкапы

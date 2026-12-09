@@ -113,10 +113,39 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         h.start(scope)
         collectorHost = h
         collectors.filterIsInstance<SpotifyCollector>().firstOrNull()?.let { watchSpotifyWindow(it) }
+        watchYouTube()
+    }
+
+    private var youtubeJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * YouTube и YouTube Music в браузере: заголовок окна — название активной вкладки. Считается время,
+     * пока вкладка с роликом открыта активной (пауза не видна — это оценка сверху, как и у Spotify по окну).
+     */
+    private fun watchYouTube() {
+        if (!graph.settings.flag(Settings.COLLECT_YOUTUBE, default = true)) return
+        val tracker = app.yearbook.collector.youtube.PlaybackTracker(graph.youtube, "WINDOW", graph.clock::nowMs)
+        youtubeJob = scope.launch(Dispatchers.IO) {
+            try {
+                while (isActive) {
+                    val snap = runCatching { host.processProbe.snapshot() }.getOrNull()
+                    val browsers = snap?.processes?.filter { app.yearbook.collector.youtube.BrowserTitles.isBrowser(it.name) }?.map { it.pid }?.toSet().orEmpty()
+                    // Предпочитаем окно на переднем плане, иначе любое окно браузера с YouTube (музыка в фоне).
+                    val hits = snap?.windows.orEmpty().filter { it.pid in browsers }
+                        .mapNotNull { w -> app.yearbook.collector.youtube.BrowserTitles.parse(w.title)?.let { w.pid to it } }
+                    val hit = hits.firstOrNull { it.first == snap?.foregroundPid } ?: hits.firstOrNull { it.second.first == app.yearbook.collector.youtube.YtSource.YTM }
+                    if (hit == null) tracker.onStopped() else tracker.onPlaying(hit.second.first, hit.second.second)
+                    delay(10.seconds)
+                }
+            } finally {
+                tracker.onStopped()
+            }
+        }
     }
 
     private suspend fun stopCollectors() {
         spotifyJob?.cancel()
+        youtubeJob?.cancel()
         collectorHost?.stop()
         collectorHost = null
     }

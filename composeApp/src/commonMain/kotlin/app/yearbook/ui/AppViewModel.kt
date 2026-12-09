@@ -82,6 +82,11 @@ interface Platform {
     fun applyAutostart() = Unit
     /** ПК: ссылка на историю круток HoYoverse из кэша игры; null — не найдена или платформа не умеет. */
     suspend fun findGachaUrl(): String? = null
+    /** Android: доступ к медиасессиям (YouTube). null — не нужен на этой платформе. */
+    val hasMediaAccess: Boolean? get() = null
+    fun requestMediaAccess() = Unit
+    /** Выбрать и прочитать файл (импорт Takeout); null — отмена или не поддерживается. */
+    suspend fun pickTextFile(title: String, extension: String): String? = null
 }
 
 /** Найденное общим поиском. */

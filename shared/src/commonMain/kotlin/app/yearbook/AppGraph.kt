@@ -75,6 +75,8 @@ class Settings(private val sql: SqlPort) {
         const val DEVICE_NAME = "device.name"
         const val COLLECT_PROCESSES = "collect.processes"
         const val COLLECT_SPOTIFY_WINDOW = "collect.spotifyWindow"
+        /** YouTube/YouTube Music по заголовкам вкладок браузера (ПК) и медиасессиям (Android). */
+        const val COLLECT_YOUTUBE = "collect.youtube"
         const val AUTOSTART = "desktop.autostart"
         /** Закрытие окна: "tray" — демон остаётся в трее (по умолчанию), "exit" — выйти полностью. */
         const val CLOSE_ACTION = "desktop.close_action"
@@ -148,6 +150,7 @@ class AppGraph(
     val tmdb by lazy { app.yearbook.collector.movies.TmdbCatalog(http, metaCache) { keys[app.yearbook.keys.ApiKey.TMDB] } }
     val watchlist by lazy { app.yearbook.collector.movies.WatchList(sql, writer, clock) }
 
+    val youtube by lazy { app.yearbook.collector.youtube.YouTubeStore(sql, writer, clock) }
     val gacha by lazy { app.yearbook.collector.hoyo.GachaService(http, sql, writer) }
     val hoyolab by lazy { app.yearbook.collector.hoyo.HoyoLab(http, vault) }
 

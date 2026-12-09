@@ -41,6 +41,19 @@ class MainActivity : ComponentActivity() {
     private val platform by lazy { AndroidPlatform(this) }
     private var vm: AppViewModel? = null
 
+    /** Выбор файла через системный проводник (импорт Takeout). Регистрируется до onStart, как требует Activity Result API. */
+    private var pickResult: kotlinx.coroutines.CompletableDeferred<android.net.Uri?>? = null
+    private val picker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        pickResult?.complete(uri)
+    }
+
+    suspend fun pickDocument(types: Array<String>): android.net.Uri? {
+        val d = kotlinx.coroutines.CompletableDeferred<android.net.Uri?>()
+        pickResult = d
+        picker.launch(types)
+        return d.await()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -142,6 +155,12 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
         }
 
     override fun requestUsageAccess() = activity.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
+    override val hasMediaAccess: Boolean get() = MediaListener.enabled(activity)
+    override suspend fun pickTextFile(title: String, extension: String): String? {
+        val uri = activity.pickDocument(arrayOf("application/json", "text/*", "*/*")) ?: return null
+        return withContext(Dispatchers.IO) { activity.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }
+    }
+    override fun requestMediaAccess() = activity.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
 
     override suspend fun syncNow(): String = withContext(Dispatchers.IO) { app.sync.syncAll() }
 

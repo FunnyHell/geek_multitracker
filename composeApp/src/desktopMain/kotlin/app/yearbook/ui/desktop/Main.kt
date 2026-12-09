@@ -135,6 +135,14 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override val hasTray = true
     override fun applyAutostart() { runCatching { daemon.call("POST", "/autostart") } }
     override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) { GachaUrlFinder.find() }
+    override suspend fun pickTextFile(title: String, extension: String): String? = withContext(Dispatchers.IO) {
+        val dialog = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+        dialog.setFilenameFilter { _, name -> name.endsWith(".$extension", ignoreCase = true) }
+        dialog.file = "*.$extension"
+        dialog.isVisible = true
+        val name = dialog.file ?: return@withContext null
+        File(dialog.directory, name).readText()
+    }
 
     override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {
         steamRoots().map { File(it, "config/loginusers.vdf") }.firstOrNull { it.isFile }
