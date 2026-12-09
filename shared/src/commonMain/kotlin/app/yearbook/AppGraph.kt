@@ -125,6 +125,7 @@ class AppGraph(
     val settings = Settings(sql)
     val http by lazy { Http.client() }
     val deviceName: String = settings[Settings.DEVICE_NAME] ?: profile.name
+    val devicePlatform: String = profile.platform
 
     init {
         DeviceRegistry.register(writer, deviceName, profile.platform, profile.formFactor, profile.leasePriority, clock.nowMs())
@@ -146,7 +147,16 @@ class AppGraph(
 
     /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
     /** Ключи внешних API: свой → встроенный → сервер. */
-    val keys by lazy { app.yearbook.keys.KeyProvider(vault) }
+    val account by lazy { app.yearbook.account.AccountService(http, settings, vault) { identity.deviceId } }
+    val keys by lazy {
+        app.yearbook.keys.KeyProvider(vault) { k ->
+            when (k) {
+                app.yearbook.keys.ApiKey.TMDB -> account.serverKey("tmdb")
+                app.yearbook.keys.ApiKey.RAWG -> account.serverKey("rawg")
+                else -> null
+            }
+        }
+    }
     val tmdb by lazy { app.yearbook.collector.movies.TmdbCatalog(http, metaCache) { keys[app.yearbook.keys.ApiKey.TMDB] } }
     val watchlist by lazy { app.yearbook.collector.movies.WatchList(sql, writer, clock) }
 

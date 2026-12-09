@@ -428,7 +428,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         oauth("MyAnimeList", "MAL", graph.malProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(updated_at) FROM mal_list_entry")
         val peers = graph.sql.query("SELECT display_name, last_sync_at FROM sync_peer") { it.string(0)!! to it.long(1) }
         add(
-            if (peers.isEmpty() && graph.settings[Settings.RELAY_URI] == null) ConnectionInfo("Синхронизация", false, "устройства не сопряжены")
+            if (peers.isEmpty() && graph.settings[Settings.RELAY_URI] == null) ConnectionInfo("Синхронизация", false, "войдите в аккаунт")
             else ConnectionInfo(
                 "Синхронизация", true,
                 peers.joinToString(", ") { (n, at) -> n + " (" + (at?.let { ago(it).removePrefix("данные ") } ?: "ещё не было") + ")" }

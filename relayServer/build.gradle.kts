@@ -11,6 +11,8 @@ dependencies {
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.sqlite.jdbc)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.bouncycastle)
 }
 
 application {

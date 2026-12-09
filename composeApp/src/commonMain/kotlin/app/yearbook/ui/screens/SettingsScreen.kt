@@ -92,38 +92,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
         }
 
-        SectionCard("Синхронизация") {
-            var link by remember { mutableStateOf<String?>(null) }
-            var peer by remember { mutableStateOf("") }
-            EmptyHint("В локальной сети: покажите ссылку на одном устройстве и вставьте её на другом. Ссылка содержит одноразовый секрет — не пересылайте её посторонним.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { run { link = vm.platform.pairingLink(); if (link == null) "Сервер синхронизации не запущен" else "Ссылка готова" } }) { Text("Показать ссылку") }
-                Button(onClick = { run { vm.platform.syncNow() } }) { Text("Синхронизировать") }
-            }
-            link?.let { l ->
-                SelectionContainer { Text(l, style = MaterialTheme.typography.bodySmall) }
-                TextButton(onClick = { vm.platform.copyToClipboard(l); message = "Скопировано" }) { Text("Копировать") }
-            }
-            OutlinedTextField(peer, { peer = it }, label = { Text("Ссылка другого устройства") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Button(enabled = peer.startsWith("yearbook://pair"), onClick = { run { vm.platform.pairWith(peer.trim()).getOrThrow() } }) { Text("Сопрячь") }
-
-            Text("Через интернет (self-hosted relay)", style = MaterialTheme.typography.titleSmall)
-            var relayUrl by remember { mutableStateOf("") }
-            val current = vm.setting(Settings.RELAY_URI)
-            if (current != null) {
-                EmptyHint("Relay подключён. Ссылка для других устройств:")
-                SelectionContainer { Text(current, style = MaterialTheme.typography.bodySmall) }
-                Row { TextButton(onClick = { vm.platform.copyToClipboard(current) }) { Text("Копировать") }
-                    TextButton(onClick = { vm.saveSetting(Settings.RELAY_URI, null) }) { Text("Отключить") } }
-            } else {
-                OutlinedTextField(relayUrl, { relayUrl = it }, label = { Text("Адрес relay (https://…) или ссылка yearbook://relay…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(enabled = relayUrl.isNotBlank(), onClick = {
-                    val uri = RelayConfig.parse(relayUrl.trim())?.toUri() ?: RelayConfig.generate(relayUrl.trim()).toUri()
-                    vm.saveSetting(Settings.RELAY_URI, uri)
-                    message = "Relay сохранён"
-                }) { Text("Подключить") }
-            }
-        }
+        AccountCard(vm)
 
         SteamCard(vm)
         SpotifyCard(vm)

@@ -16,6 +16,17 @@ object Crypto {
         return Hashing.sha256(opad + Hashing.sha256(ipad + message))
     }
 
+    /** PBKDF2-HMAC-SHA256 (RFC 8018), один блок (32 байта) — растягивание пароля на клиенте. */
+    fun pbkdf2(password: ByteArray, salt: ByteArray, iterations: Int): ByteArray {
+        var u = hmacSha256(password, salt + byteArrayOf(0, 0, 0, 1))
+        val out = u.copyOf()
+        repeat(iterations - 1) {
+            u = hmacSha256(password, u)
+            for (i in out.indices) out[i] = (out[i].toInt() xor u[i].toInt()).toByte()
+        }
+        return out
+    }
+
     /** HKDF-SHA256 (RFC 5869). */
     fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
         val prk = hmacSha256(if (salt.isEmpty()) ByteArray(32) else salt, secret)

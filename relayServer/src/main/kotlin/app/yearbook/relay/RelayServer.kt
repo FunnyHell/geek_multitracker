@@ -22,7 +22,8 @@ import java.sql.DriverManager
  * ChaCha20-Poly1305. Ставится за обратный прокси с TLS (Caddy/nginx).
  *
  * Переменные окружения: RELAY_PORT (8090), RELAY_DATA (./relay-data), RELAY_RETENTION_DAYS (120),
- * RELAY_MAX_BLOB_MB (8).
+ * RELAY_MAX_BLOB_MB (8), RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
+ * (раздаются вошедшим пользователям вместо ключей, вшитых в приложение).
  */
 fun main() {
     val port = System.getenv("RELAY_PORT")?.toInt() ?: 8090
@@ -30,13 +31,16 @@ fun main() {
     val store = BlobStore(File(dataDir, "relay.db"))
     store.prune(retentionDays = System.getenv("RELAY_RETENTION_DAYS")?.toInt() ?: 120)
     val maxBlob = (System.getenv("RELAY_MAX_BLOB_MB")?.toInt() ?: 8) * 1024 * 1024
-    embeddedServer(CIO, port = port) { relay(store, maxBlob) }.start(wait = true)
+    val accounts = AccountStore(File(dataDir, "accounts.db"))
+    val registration = System.getenv("RELAY_REGISTRATION") != "closed"
+    embeddedServer(CIO, port = port) { relay(store, maxBlob, accounts, registration) }.start(wait = true)
 }
 
 private val SPACE = Regex("^[0-9a-f]{32}$")
 
-fun Application.relay(store: BlobStore, maxBlob: Int) {
+fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true) {
     routing {
+        accounts?.let { accounts(it, registration) }
         post("/v1/spaces/{space}/blobs") {
             val space = call.parameters["space"].orEmpty()
             if (!SPACE.matches(space)) return@post call.respond(HttpStatusCode.BadRequest)
