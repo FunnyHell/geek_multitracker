@@ -23,15 +23,9 @@ fun createDatabase(driver: SqlDriver): YearbookDatabase = YearbookDatabase(
     driver = driver,
     integration_accountAdapter = Integration_account.Adapter(providerAdapter = EnumColumnAdapter()),
     gameAdapter = Game.Adapter(platformAdapter = EnumColumnAdapter()),
-    genreAdapter = Genre.Adapter(domainAdapter = EnumColumnAdapter()),
     game_ruleAdapter = Game_rule.Adapter(match_kindAdapter = EnumColumnAdapter(), platformAdapter = EnumColumnAdapter()),
-    tracked_appAdapter = Tracked_app.Adapter(categoryAdapter = EnumColumnAdapter()),
-    habitAdapter = Habit.Adapter(categoryAdapter = EnumColumnAdapter(), unitAdapter = EnumColumnAdapter()),
     activity_sessionAdapter = Activity_session.Adapter(kindAdapter = EnumColumnAdapter(), sourceAdapter = EnumColumnAdapter()),
-    playback_contextAdapter = Playback_context.Adapter(typeAdapter = EnumColumnAdapter()),
     spotify_playAdapter = Spotify_play.Adapter(sourceAdapter = EnumColumnAdapter()),
-    mal_mediaAdapter = Mal_media.Adapter(kindAdapter = EnumColumnAdapter()),
-    mal_list_entryAdapter = Mal_list_entry.Adapter(statusAdapter = EnumColumnAdapter()),
     mal_progress_observationAdapter = Mal_progress_observation.Adapter(statusAdapter = EnumColumnAdapter()),
 )
 
