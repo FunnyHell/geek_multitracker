@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -192,7 +193,8 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            while (isActive) { now.value = graph.clock.nowMs(); delay(1_000) }
+            // Часы для идущих таймеров — только пока окно видно.
+            visible.collectLatest { shown -> while (shown && isActive) { now.value = graph.clock.nowMs(); delay(1_000) } }
         }
         checkNewApps()
     }
@@ -461,6 +463,14 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                 else -> AppAssignment.Category(AppCategory.valueOf(it.string(1)!!))
             }
         }.toMap()
+    }
+
+    private val visible = MutableStateFlow(true)
+
+    /** Android: приложение свёрнуто/развёрнуто. При возврате заново проверяет новые программы. */
+    fun setVisible(shown: Boolean) {
+        if (shown && !visible.value) checkNewApps()
+        visible.value = shown
     }
 
     /** Программы, появившиеся после прошлого открытия, — для плашки «Новая программа». */

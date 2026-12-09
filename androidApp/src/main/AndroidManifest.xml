@@ -67,6 +67,35 @@
                 android:value="Пользовательский таймер привычки: показывает идущий отсчёт и позволяет остановить его из шторки." />
         </service>
 
+        <!-- Виджеты рабочего стола (Glance). -->
+        <receiver
+            android:name=".widget.SummaryWidgetReceiver"
+            android:label="Yearbook: сегодня"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_summary" />
+        </receiver>
+        <receiver
+            android:name=".widget.HabitsWidgetReceiver"
+            android:label="Yearbook: привычки"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_habits" />
+        </receiver>
+        <receiver
+            android:name=".widget.MediaWidgetReceiver"
+            android:label="Yearbook: аниме и манга"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_media" />
+        </receiver>
+
         <!-- WorkManager инициализируется вручную в Application (нужен свой Configuration). -->
         <provider
             android:name="androidx.startup.InitializationProvider"

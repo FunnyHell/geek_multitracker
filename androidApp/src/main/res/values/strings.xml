@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_summary_desc">Сколько времени отслежено сегодня и за неделю</string>
+    <string name="widget_habits_desc">Запуск и остановка таймеров привычек</string>
+    <string name="widget_media_desc">Аниме и манга в процессе: +1 серия или глава</string>
+</resources>

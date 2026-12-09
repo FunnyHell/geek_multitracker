@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.android.widget.refreshWidgets
 import app.yearbook.ui.AppHints
 import app.yearbook.Settings
 import android.Manifest
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
     private val app get() = application as YearbookApplication
     private val platform by lazy { AndroidPlatform(this) }
+    private var vm: AppViewModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -49,12 +51,14 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        this.vm = vm
         setContent { YearbookApp(vm) }
         handleIntent(intent)
     }
 
     override fun onStart() {
         super.onStart()
+        vm?.setVisible(true)
         // Пока приложение на экране, устройство принимает входящую синхронизацию в LAN.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { app.sync.startServer() } }
     }
@@ -62,6 +66,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         app.sync.stopServer()
+        // Свёрнутое приложение не тикает часами интерфейса и не держит сервер — батарея не тратится.
+        vm?.setVisible(false)
+        lifecycleScope.launch { refreshWidgets(this@MainActivity) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -123,7 +130,10 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
         pendingLogin = null
     }
 
-    override fun onTimersChanged(running: List<RunningTimer>) = TimerService.sync(activity, running)
+    override fun onTimersChanged(running: List<RunningTimer>) {
+        TimerService.sync(activity, running)
+        activity.lifecycleScope.launch { refreshWidgets(activity) }
+    }
 
     override val hasUsageAccess: Boolean
         get() {

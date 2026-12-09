@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.android.widget.refreshWidgets
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -39,6 +40,7 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         runCatching { app.sync.syncAll() }
         runCatching { NewAppsNotifier.check(applicationContext, graph) }
+        runCatching { refreshWidgets(applicationContext) }
         return Result.success()
     }
 
