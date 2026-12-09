@@ -134,6 +134,9 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
     override val hasTray = true
     override fun applyAutostart() { runCatching { daemon.call("POST", "/autostart") } }
+    override val backupDir: String get() = File(DataDir.path, "backups").apply { mkdirs() }.absolutePath
+    override fun deleteFile(path: String) { File(path).delete() }
+    override fun openFolder(path: String) { runCatching { Desktop.getDesktop().open(File(path)) } }
     override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) { GachaUrlFinder.find() }
     override suspend fun pickTextFile(title: String, extension: String): String? = withContext(Dispatchers.IO) {
         val dialog = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)

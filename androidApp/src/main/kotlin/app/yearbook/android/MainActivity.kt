@@ -156,6 +156,9 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
 
     override fun requestUsageAccess() = activity.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
     override val hasMediaAccess: Boolean get() = MediaListener.enabled(activity)
+    /** Android/data/<пакет>/files/backups — переживает очистку кэша, видно с ПК по USB. */
+    override val backupDir: String? get() = activity.getExternalFilesDir("backups")?.apply { mkdirs() }?.absolutePath
+    override fun deleteFile(path: String) { java.io.File(path).delete() }
     override suspend fun pickTextFile(title: String, extension: String): String? {
         val uri = activity.pickDocument(arrayOf("application/json", "text/*", "*/*")) ?: return null
         return withContext(Dispatchers.IO) { activity.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }

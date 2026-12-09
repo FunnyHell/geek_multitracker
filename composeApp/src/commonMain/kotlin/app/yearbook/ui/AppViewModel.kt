@@ -87,6 +87,10 @@ interface Platform {
     fun requestMediaAccess() = Unit
     /** Выбрать и прочитать файл (импорт Takeout); null — отмена или не поддерживается. */
     suspend fun pickTextFile(title: String, extension: String): String? = null
+    /** Папка для копий базы; null — платформа не поддерживает. */
+    val backupDir: String? get() = null
+    fun deleteFile(path: String) = Unit
+    fun openFolder(path: String) = Unit
 }
 
 /** Найденное общим поиском. */
@@ -183,6 +187,16 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     /** Любая синхронизируемая запись меняет change_log — это и есть сигнал «данные изменились». */
     private val dbChanges = graph.database.syncQueries.versionVector().asFlow().map { }.onStart { emit(Unit) }
+
+    val backups by lazy { app.yearbook.backup.BackupManager(graph.sql, graph.settings, graph.clock, platform::deleteFile) }
+
+    init {
+        // Автокопия базы раз в неделю — через минуту после запуска, чтобы не тормозить старт.
+        io {
+            kotlinx.coroutines.delay(60_000)
+            platform.backupDir?.let { dir -> runCatching { backups.autoBackupIfDue(dir) } }
+        }
+    }
 
     init {
         viewModelScope.launch {
