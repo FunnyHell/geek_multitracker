@@ -1,5 +1,14 @@
 package app.yearbook.ui.charts
 
+import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import app.yearbook.domain.ActivityCategory
+import app.yearbook.ui.theme.CategoryColors
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -88,28 +97,97 @@ fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, heigh
 }
 
 /** Тепловая карта «день недели × час» (местное время). */
+/**
+ * Тепловая карта «день недели × час». С [breakdown] интерактивна: наведение (ПК) или тап (телефон)
+ * показывает под сеткой, из чего сложился этот час по категориям.
+ */
 @Composable
-fun WeekHourHeatmap(grid: Array<LongArray>, color: Color, modifier: Modifier = Modifier) {
+fun WeekHourHeatmap(
+    grid: Array<LongArray>,
+    color: Color,
+    modifier: Modifier = Modifier,
+    breakdown: Map<ActivityCategory, Array<LongArray>>? = null,
+) {
     val reveal = rememberReveal(grid)
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val empty = MaterialTheme.colorScheme.surfaceContainerHigh
-    Canvas(modifier.fillMaxWidth().aspectRatio(24f / 8.6f)) {
-        val labelW = 22.dp.toPx()
-        val cell = (size.width - labelW) / 24f
-        val gap = cell * 0.12f
-        val maxV = max(grid.maxOf { row -> row.max() }, 1L).toFloat()
-        val style = TextStyle(fontSize = 9.sp, color = labelColor)
-        for (d in 0 until 7) {
-            drawText(measurer.measure(Fmt.weekdaysShort[d], style), topLeft = Offset(0f, d * cell + cell * 0.15f))
-            for (h in 0 until 24) {
-                val v = grid[d][h] / maxV
-                val c = if (v <= 0f) empty else color.copy(alpha = (0.15f + 0.85f * sqrt(v)) * reveal)
-                drawRoundRect(c, Offset(labelW + h * cell + gap / 2, d * cell + gap / 2), Size(cell - gap, cell - gap), CornerRadius(cell * 0.2f))
+    val outline = MaterialTheme.colorScheme.onSurface
+    var hovered by remember(grid) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pinned by remember(grid) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val selected = hovered ?: pinned
+    var layoutWidth by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    fun cellAt(p: Offset): Pair<Int, Int>? {
+        val labelW = with(density) { 22.dp.toPx() }
+        val cell = (layoutWidth - labelW) / 24f
+        if (cell <= 0f || p.x < labelW) return null
+        val h = ((p.x - labelW) / cell).toInt()
+        val d = (p.y / cell).toInt()
+        return if (h in 0..23 && d in 0..6) d to h else null
+    }
+    Column(modifier.fillMaxWidth()) {
+        Canvas(
+            Modifier.fillMaxWidth().aspectRatio(24f / 8.6f).then(
+                if (breakdown == null) Modifier else Modifier.pointerInput(grid) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val pos = e.changes.firstOrNull()?.position ?: continue
+                            when (e.type) {
+                                PointerEventType.Move -> hovered = cellAt(pos)
+                                PointerEventType.Exit -> hovered = null
+                                PointerEventType.Press -> { val c = cellAt(pos); pinned = if (c == pinned) null else c }
+                                else -> Unit
+                            }
+                        }
+                    }
+                },
+            ),
+        ) {
+            layoutWidth = size.width
+            val labelW = 22.dp.toPx()
+            val cell = (size.width - labelW) / 24f
+            val gap = cell * 0.12f
+            val maxV = max(grid.maxOf { row -> row.max() }, 1L).toFloat()
+            val style = TextStyle(fontSize = 9.sp, color = labelColor)
+            for (d in 0 until 7) {
+                drawText(measurer.measure(Fmt.weekdaysShort[d], style), topLeft = Offset(0f, d * cell + cell * 0.15f))
+                for (h in 0 until 24) {
+                    val v = grid[d][h] / maxV
+                    val c = if (v <= 0f) empty else color.copy(alpha = (0.15f + 0.85f * sqrt(v)) * reveal)
+                    val tl = Offset(labelW + h * cell + gap / 2, d * cell + gap / 2)
+                    drawRoundRect(c, tl, Size(cell - gap, cell - gap), CornerRadius(cell * 0.2f))
+                    if (selected == d to h) {
+                        drawRoundRect(outline, tl, Size(cell - gap, cell - gap), CornerRadius(cell * 0.2f), style = Stroke(1.5.dp.toPx()))
+                    }
+                }
+            }
+            for (h in listOf(0, 6, 12, 18)) {
+                drawText(measurer.measure("$h:00", style), topLeft = Offset(labelW + h * cell, 7 * cell + 1.dp.toPx()))
             }
         }
-        for (h in listOf(0, 6, 12, 18)) {
-            drawText(measurer.measure("$h:00", style), topLeft = Offset(labelW + h * cell, 7 * cell + 1.dp.toPx()))
+        if (breakdown != null) {
+            val sel = selected
+            if (sel == null) {
+                Text("Наведите или нажмите на клетку — покажу, из чего сложился час", style = MaterialTheme.typography.bodySmall, color = labelColor)
+            } else {
+                val (d, h) = sel
+                val parts = breakdown.mapNotNull { (cat, g) -> g[d][h].takeIf { it > 0 }?.let { cat to it } }.sortedByDescending { it.second }
+                Text(
+                    "${Fmt.weekdays[d].replaceFirstChar { it.uppercase() }}, $h:00–${h + 1}:00 · всего ${Fmt.hours(grid[d][h])} за период",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (parts.isEmpty()) Text("Ничего не отмечено", style = MaterialTheme.typography.bodySmall, color = labelColor)
+                parts.forEach { (cat, ms) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(CategoryColors.of(cat)))
+                        Spacer(Modifier.width(8.dp))
+                        Text(Fmt.category(cat), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(Fmt.hours(ms), style = MaterialTheme.typography.bodySmall, color = labelColor)
+                    }
+                }
+            }
         }
     }
 }

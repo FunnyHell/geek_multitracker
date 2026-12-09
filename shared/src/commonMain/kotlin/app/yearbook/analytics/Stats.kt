@@ -39,6 +39,8 @@ class PeriodStats(
     val habits: List<Ranked>,
     val streaks: List<HabitStreak>,
     val heatmap: Array<LongArray>,
+    /** Та же сетка по каждой категории: что именно было в этот час. Категории могут пересекаться (музыка во время игры). */
+    val heatmapByCategory: Map<ActivityCategory, Array<LongArray>>,
     val byDay: Map<Long, Long>,
     /** Ключ — year * 100 + month. */
     val byMonth: Map<Int, Map<ActivityCategory, Long>>,
@@ -177,6 +179,7 @@ object StatsCalculator {
             habits = habits,
             streaks = streaks,
             heatmap = Intervals.heatmap(allUnion),
+            heatmapByCategory = categoryIntervals.mapValues { Intervals.heatmap(Intervals.union(it.value)) },
             byDay = byDay,
             byMonth = byMonth,
             peakDay = byDay.maxByOrNull { it.value }?.let { Calendar.fromEpochDay(it.key) to it.value },

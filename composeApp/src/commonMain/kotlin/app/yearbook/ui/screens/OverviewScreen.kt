@@ -68,7 +68,7 @@ fun OverviewScreen(vm: AppViewModel, width: WidthClass, onOpenSettings: () -> Un
             item(span = { GridItemSpan(maxLineSpan) }) { Headline(d) }
             item { CategoryCard(d) }
             item(span = { GridItemSpan(if (maxLineSpan >= 2) 2 else 1) }) { TimelineCard(d) }
-            item { SectionCard("Ритм недели") { WeekHourHeatmap(d.stats.heatmap, MaterialTheme.colorScheme.primary) } }
+            item { SectionCard("Ритм недели") { WeekHourHeatmap(d.stats.heatmap, MaterialTheme.colorScheme.primary, breakdown = d.stats.heatmapByCategory) } }
             if (d.stats.topGames.isNotEmpty()) item {
                 SectionCard("Игры") { RankList(d.stats.topGames.take(5), CategoryColors.of(ActivityCategory.GAMES)) }
             }
