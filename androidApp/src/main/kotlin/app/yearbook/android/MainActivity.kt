@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.ui.AppHints
 import app.yearbook.Settings
 import android.Manifest
 import android.app.AppOpsManager
@@ -148,7 +149,7 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
             .filter { it.packageName != activity.packageName }
             .map {
                 val label = pm.getApplicationLabel(it).toString()
-                InstalledApp(it.packageName, label, it.category == ApplicationInfo.CATEGORY_GAME, app.yearbook.ui.AppHints.isManga(it.packageName, label))
+                InstalledApp(it.packageName, label, it.category == ApplicationInfo.CATEGORY_GAME, AppHints.isManga(it.packageName, label))
             }
     }
 }

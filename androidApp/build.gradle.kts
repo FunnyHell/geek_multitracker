@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -13,6 +14,12 @@ kotlin {
     }
 }
 
+// Подпись релиза своим ключом (keystore/ и пароль в local.properties, оба вне git): APK одной подписи
+// ставится поверх старого, и данные, токены и настройки на телефоне сохраняются.
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
 android {
     namespace = "app.yearbook.android"
     compileSdk {
@@ -25,8 +32,18 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    val releaseStore = localProps.getProperty("yearbook.signing.storeFile")?.let { rootProject.file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = releaseStore
+            storePassword = localProps.getProperty("yearbook.signing.password")
+            keyAlias = localProps.getProperty("yearbook.signing.alias") ?: "yearbook"
+            keyPassword = localProps.getProperty("yearbook.signing.password")
+        }
+    }
     buildTypes {
         release {
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
