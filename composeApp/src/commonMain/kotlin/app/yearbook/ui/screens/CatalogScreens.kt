@@ -57,6 +57,7 @@ import app.yearbook.domain.MalListStatus
 import app.yearbook.domain.MediaKind
 import app.yearbook.ui.AppIcons
 import app.yearbook.ui.AppViewModel
+import app.yearbook.ui.MalRef
 import app.yearbook.ui.EmptyHint
 import app.yearbook.ui.Fmt
 import app.yearbook.ui.RemoteImage
@@ -66,17 +67,7 @@ import app.yearbook.ui.WidthClass
 import kotlinx.coroutines.launch
 
 /** Открытый тайтл MAL. Стек: из карточки можно уйти в сиквел/первоисточник и вернуться «назад». */
-data class MalRef(val kind: MediaKind, val malId: Long)
-
-class MalNav {
-    val stack = mutableStateListOf<MalRef>()
-    val current: MalRef? get() = stack.lastOrNull()
-    fun open(r: MalRef) { stack += r }
-    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-}
-
-@Composable
-fun rememberMalNav() = remember { MalNav() }
+typealias MalNav = app.yearbook.ui.EntityNav
 
 private fun unitsWord(kind: MediaKind, n: Int) =
     if (kind == MediaKind.ANIME) Fmt.plural(n.toLong(), "серия", "серии", "серий") else Fmt.plural(n.toLong(), "глава", "главы", "глав")

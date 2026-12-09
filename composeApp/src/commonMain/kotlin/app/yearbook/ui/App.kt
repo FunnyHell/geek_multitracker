@@ -84,7 +84,7 @@ fun currentWidthClass(): WidthClass {
 }
 
 /** Действия верхней строки, доступные с любого экрана (на телефоне нет места в нижней панели). */
-class AppActions(val openSettings: (() -> Unit)?, val isDark: Boolean, val toggleTheme: () -> Unit)
+class AppActions(val openSettings: (() -> Unit)?, val isDark: Boolean, val toggleTheme: () -> Unit, val openSearch: () -> Unit = {})
 
 val LocalAppActions = staticCompositionLocalOf<AppActions?> { null }
 
@@ -116,6 +116,7 @@ fun YearbookApp(vm: AppViewModel) {
             openSettings = { destination = Destination.SETTINGS }.takeIf { compact },
             isDark = dark,
             toggleTheme = { vm.toggleDark(dark) },
+            openSearch = { vm.nav.open(Entity.Search()) },
         )
         NavigationSuiteScaffold(
             layoutType = layout,
@@ -123,7 +124,7 @@ fun YearbookApp(vm: AppViewModel) {
                 items.forEach { d ->
                     item(
                         selected = d == current,
-                        onClick = { destination = d },
+                        onClick = { destination = d; vm.nav.clear() },
                         icon = { Icon(d.icon, contentDescription = d.title) },
                         label = { Text(d.title, maxLines = 1, softWrap = false) },
                     )
@@ -144,7 +145,7 @@ fun YearbookApp(vm: AppViewModel) {
                 CompositionLocalProvider(LocalAppActions provides actions) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
-                            when (current) {
+                            if (!app.yearbook.ui.screens.EntityHost(vm, width)) when (current) {
                                 Destination.OVERVIEW -> OverviewScreen(vm, width, onOpenSettings = { destination = Destination.SETTINGS })
                                 Destination.GAMES -> GamesScreen(vm)
                                 Destination.MEDIA -> MediaScreen(vm, width)
@@ -168,6 +169,7 @@ fun YearbookApp(vm: AppViewModel) {
 @Composable
 fun TopActions(showSettings: Boolean = true) {
     val a = LocalAppActions.current ?: return
+    IconButton(onClick = a.openSearch) { Icon(AppIcons.Search, "Поиск по всему") }
     IconButton(onClick = a.toggleTheme) {
         Icon(if (a.isDark) AppIcons.ThemeLight else AppIcons.ThemeDark, if (a.isDark) "Светлая тема" else "Тёмная тема")
     }

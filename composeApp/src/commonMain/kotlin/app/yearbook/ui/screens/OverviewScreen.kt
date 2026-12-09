@@ -1,5 +1,6 @@
 package app.yearbook.ui.screens
 
+import app.yearbook.ui.Entity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,16 +71,16 @@ fun OverviewScreen(vm: AppViewModel, width: WidthClass, onOpenSettings: () -> Un
             item(span = { GridItemSpan(if (maxLineSpan >= 2) 2 else 1) }) { TimelineCard(d) }
             item { SectionCard("Ритм недели") { WeekHourHeatmap(d.stats.heatmap, MaterialTheme.colorScheme.primary, breakdown = d.stats.heatmapByCategory, weeks = weeksSpanned(d.stats.byDay.keys)) } }
             if (d.stats.topGames.isNotEmpty()) item {
-                SectionCard("Игры") { RankList(d.stats.topGames.take(5), CategoryColors.of(ActivityCategory.GAMES)) }
+                SectionCard("Игры") { RankList(d.stats.topGames.take(5), CategoryColors.of(ActivityCategory.GAMES), onOpen = { vm.nav.open(Entity.Game(it.id)) }) }
             }
             if (d.stats.topArtists.isNotEmpty()) item {
                 SectionCard("Артисты") {
-                    RankList(d.stats.topArtists.take(5), CategoryColors.of(ActivityCategory.MUSIC)) { Fmt.plural(it.count.toLong(), "трек", "трека", "треков") }
+                    RankList(d.stats.topArtists.take(5), CategoryColors.of(ActivityCategory.MUSIC), onOpen = { vm.nav.open(Entity.Artist(it.id)) }) { Fmt.plural(it.count.toLong(), "трек", "трека", "треков") }
                 }
             }
             if (d.stats.topAnime.isNotEmpty()) item {
                 SectionCard("Аниме") {
-                    RankList(d.stats.topAnime.take(5), CategoryColors.of(ActivityCategory.ANIME)) { Fmt.plural(it.count.toLong(), "серия", "серии", "серий") }
+                    RankList(d.stats.topAnime.take(5), CategoryColors.of(ActivityCategory.ANIME), onOpen = { vm.nav.open(Entity.MalMedia(it.id)) }) { Fmt.plural(it.count.toLong(), "серия", "серии", "серий") }
                 }
             }
             if (d.stats.habits.isNotEmpty()) item {

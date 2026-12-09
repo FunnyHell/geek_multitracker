@@ -1,5 +1,9 @@
 package app.yearbook.ui.screens
 
+import app.yearbook.ui.matches
+import app.yearbook.ui.SortOption
+import app.yearbook.ui.ListControls
+import app.yearbook.ui.Entity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import app.yearbook.analytics.Ranked
 import app.yearbook.domain.ActivityCategory
 import app.yearbook.ui.AppViewModel
+import app.yearbook.ui.MalRef
 import app.yearbook.ui.EmptyHint
 import app.yearbook.ui.Fmt
 import app.yearbook.ui.PeriodBar
@@ -58,6 +63,16 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
     val color = CategoryColors.of(ActivityCategory.MUSIC)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Артисты", "Треки", "Альбомы", "Плейлисты", "Жанры")
+    var musicQuery by rememberSaveable { mutableStateOf("") }
+    val musicSorts = remember {
+        listOf(
+            SortOption<Ranked>("Время", compareByDescending { it.valueMs }),
+            SortOption("Прослушивания", compareByDescending { it.count }),
+            SortOption("Название", compareBy { it.name.lowercase() }),
+        )
+    }
+    var musicSortLabel by rememberSaveable { mutableStateOf(musicSorts.first().label) }
+    val musicSort = musicSorts.first { it.label == musicSortLabel }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         PeriodBar(vm)
         if (s == null || s.playCount == 0) {
@@ -68,27 +83,29 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
         Text("${Fmt.plural(s.playCount.toLong(), "прослушивание", "прослушивания", "прослушиваний")} · ${Fmt.plural(s.topArtists.size.toLong(), "артист", "артиста", "артистов")}",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val list: (Int) -> List<Ranked> = { i ->
-            when (i) { 0 -> s.topArtists; 1 -> s.topTracks; 2 -> s.topAlbums; 3 -> s.topPlaylists; else -> s.musicGenres }.take(25)
+            when (i) { 0 -> s.topArtists; 1 -> s.topTracks; 2 -> s.topAlbums; 3 -> s.topPlaylists; else -> s.musicGenres }
+                .filter { matches(it.name, musicQuery) }.sortedWith(musicSort.comparator).take(if (musicQuery.isBlank()) 25 else 100)
         }
+        ListControls(musicQuery, { musicQuery = it }, musicSorts, musicSort, { musicSortLabel = it.label }, placeholder = "Найти артиста, трек, альбом")
         if (width == WidthClass.COMPACT || width == WidthClass.MEDIUM) {
             SecondaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
                 tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                 val valueText: (Ranked) -> String = if (tab == 4) ({ r -> Fmt.hours(r.valueMs) }) else ::plays
-                RankList(list(tab), color, valueText = valueText)
+                RankList(list(tab), color, onOpen = musicOpener(vm, tab), valueText = valueText)
             }
         } else {
             Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionCard("Артисты") { RankList(list(0).take(10), color, valueText = ::plays) }
-                    SectionCard("Треки") { RankList(list(1).take(10), color, valueText = ::plays) }
+                    SectionCard("Артисты") { RankList(list(0).take(10), color, onOpen = musicOpener(vm, 0), valueText = ::plays) }
+                    SectionCard("Треки") { RankList(list(1).take(10), color, onOpen = musicOpener(vm, 1), valueText = ::plays) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionCard("Альбомы") { RankList(list(2).take(10), color, valueText = ::plays) }
+                    SectionCard("Альбомы") { RankList(list(2).take(10), color, onOpen = musicOpener(vm, 2), valueText = ::plays) }
                     if (s.musicGenres.isNotEmpty()) SectionCard("Жанры") { RankList(s.musicGenres.take(10), color) }
                     s.soundtracks.forEach { st ->
-                        SectionCard("Во время «${st.title}»") { RankList(st.artists, color) }
+                        SectionCard("Во время «${st.title}»") { RankList(st.artists, color, onOpen = musicOpener(vm, 0)) }
                     }
                 }
             }
@@ -125,8 +142,7 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
     val anime = kind == MediaKind.ANIME
     val color = CategoryColors.of(if (anime) ActivityCategory.ANIME else ActivityCategory.MANGA)
     val items by (if (anime) vm.malAnime else vm.malManga).collectAsState()
-    val nav = rememberMalNav()
-    nav.current?.let { MalDetailsPage(vm, it, nav, width); return }
+    val nav = vm.nav
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PeriodBar(vm)
         val count = if (anime) s?.animeEpisodes ?: 0 else s?.mangaChapters ?: 0
@@ -143,7 +159,7 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
             val genres = if (anime) s.animeGenres else s.mangaGenres
             val topCard = @Composable { m: Modifier ->
                 SectionCard(if (anime) "Больше всего серий" else "Больше всего глав", m) {
-                    RankList(top.take(10), color) {
+                    RankList(top.take(10), color, onOpen = { vm.nav.open(Entity.MalMedia(it.id)) }) {
                         (if (anime) Fmt.plural(it.count.toLong(), "серия", "серии", "серий") else Fmt.plural(it.count.toLong(), "глава", "главы", "глав")) +
                             " · " + Fmt.hours(it.valueMs)
                     }
@@ -192,12 +208,26 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     val inProgress = if (kind == MediaKind.ANIME) MalListStatus.WATCHING else MalListStatus.READING
-    val groups = items.groupBy { statusName(it.status) }
-    val order = listOf(statusName(inProgress), "Отложено", "В планах", "Завершено", "Брошено").filter { it in groups }
+    var query by rememberSaveable(kind) { mutableStateOf("") }
+    val sorts = remember(kind) {
+        listOf(
+            SortOption<MalListItem>("Недавние", compareByDescending { it.updatedAtMs }),
+            SortOption("Название", compareBy { it.title.lowercase() }),
+            SortOption("Оценка", compareByDescending { it.score }),
+            SortOption("Время", compareByDescending { it.spentMs }),
+            SortOption("Прогресс", compareByDescending { it.progress }),
+        )
+    }
+    var sortLabel by rememberSaveable(kind) { mutableStateOf(sorts.first().label) }
+    val sort = sorts.first { it.label == sortLabel }
+    val groups = items.filter { matches(it.title, query) }.sortedWith(sort.comparator).groupBy { statusName(it.status) } +
+        ("Все" to items.filter { matches(it.title, query) }.sortedWith(sort.comparator))
+    val order = (listOf(statusName(inProgress), "Отложено", "В планах", "Завершено", "Брошено").filter { it in groups } + "Все")
     var selected by rememberSaveable(kind) { mutableStateOf(order.firstOrNull() ?: "") }
     if (selected !in groups && order.isNotEmpty()) selected = order.first()
 
     SectionCard("Мой список") {
+        ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти в списке")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             order.forEach { g -> FilterChip(selected = g == selected, onClick = { selected = g }, label = { Text("$g · ${groups[g]!!.size}") }) }
         }
@@ -244,4 +274,12 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
         }
         if (!canMark) EmptyHint("Чтобы отмечать серии отсюда, войдите в MyAnimeList в настройках.")
     }
+}
+
+/** Вкладки музыки: 0 — артисты, 1 — треки, 2 — альбомы; плейлисты и жанры страниц не имеют. */
+internal fun musicOpener(vm: AppViewModel, tab: Int): ((Ranked) -> Unit)? = when (tab) {
+    0 -> { r -> vm.nav.open(Entity.Artist(r.id)) }
+    1 -> { r -> vm.nav.open(Entity.Track(r.id)) }
+    2 -> { r -> vm.nav.open(Entity.Album(r.id)) }
+    else -> null
 }

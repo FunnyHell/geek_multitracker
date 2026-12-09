@@ -1,5 +1,9 @@
 package app.yearbook.ui.screens
 
+import app.yearbook.analytics.Ranked
+import app.yearbook.ui.matches
+import app.yearbook.ui.SortOption
+import app.yearbook.ui.ListControls
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +60,17 @@ fun GamesScreen(vm: AppViewModel) {
     val scope = rememberCoroutineScope()
     val allTime by vm.allTimeGames.collectAsState()
     var showAllTime by rememberSaveable { mutableStateOf(false) }
-    val games = if (showAllTime) allTime else dashboard?.stats?.topGames.orEmpty()
+    var query by rememberSaveable { mutableStateOf("") }
+    val sorts = remember {
+        listOf(
+            SortOption<Ranked>("Время", compareByDescending { it.valueMs }),
+            SortOption("Название", compareBy { it.name.lowercase() }),
+            SortOption("Сессии", compareByDescending { it.count }),
+        )
+    }
+    var sortLabel by rememberSaveable { mutableStateOf(sorts.first().label) }
+    val sort = sorts.first { it.label == sortLabel }
+    val games = (if (showAllTime) allTime else dashboard?.stats?.topGames.orEmpty()).filter { matches(it.name, query) }.sortedWith(sort.comparator)
     val selected = navigator.currentDestination?.contentKey
 
     AdaptiveListDetail(
@@ -75,6 +89,7 @@ fun GamesScreen(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else PeriodBar(vm)
+                    ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти игру", modifier = Modifier.padding(vertical = 4.dp))
                     if (games.isEmpty()) EmptyHint(if (showAllTime) "Игр пока нет. Подключите Steam в настройках." else "За этот период игр не найдено.")
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(games, key = { it.id }) { g ->
@@ -107,7 +122,7 @@ fun GamesScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun GameDetailPane(vm: AppViewModel, gameId: String) {
+internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
     val dashboard by vm.dashboard.collectAsState()
     val allTime by vm.allTimeGames.collectAsState()
     val lifetime = allTime.firstOrNull { it.id == gameId }
@@ -149,7 +164,7 @@ private fun GameDetailPane(vm: AppViewModel, gameId: String) {
         if (soundtrack != null) {
             SectionCard("Саундтрек ваших сессий") {
                 Text("Музыка звучала ${Fmt.hours(soundtrack.overlapMs)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                RankList(soundtrack.artists, CategoryColors.of(ActivityCategory.MUSIC))
+                RankList(soundtrack.artists, CategoryColors.of(ActivityCategory.MUSIC), onOpen = { vm.nav.open(app.yearbook.ui.Entity.Artist(it.id)) })
             }
         }
     }

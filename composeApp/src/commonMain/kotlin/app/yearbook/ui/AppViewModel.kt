@@ -82,6 +82,9 @@ interface Platform {
     fun applyAutostart() = Unit
 }
 
+/** Найденное общим поиском. */
+data class SearchHit(val entity: Entity, val title: String, val kind: String, val imageUrl: String?)
+
 /** Строка сводки «Подключения»: что подключено и когда пришли последние данные. */
 data class ConnectionInfo(val name: String, val ok: Boolean, val text: String)
 
@@ -466,6 +469,34 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
     private val visible = MutableStateFlow(true)
+
+    /** Общий поиск по своим данным: игры, тайтлы, артисты, треки, альбомы, привычки. */
+    suspend fun searchLocal(query: String): List<SearchHit> = withContext(Dispatchers.Default) {
+        val q = "%" + query.trim().lowercase() + "%"
+        if (query.isBlank()) return@withContext emptyList()
+        fun hits(sql: String, kind: String, make: (String) -> Entity) = graph.sql.query(sql, listOf(q)) {
+            SearchHit(make(it.string(0)!!), it.string(1)!!, kind, it.string(2))
+        }
+        hits("SELECT id, title, cover_url FROM game WHERE is_deleted = 0 AND merged_into_id IS NULL AND lower(title) LIKE ? LIMIT 20", "Игра") { Entity.Game(it) } +
+            graph.sql.query(
+                "SELECT id, title, image_url, kind FROM mal_media WHERE is_deleted = 0 AND (lower(title) LIKE ?1 OR lower(COALESCE(title_en, '')) LIKE ?1) LIMIT 20",
+                listOf(q),
+            ) { SearchHit(Entity.MalMedia(it.string(0)!!), it.string(1)!!, if (it.string(3) == "ANIME") "Аниме" else "Манга", it.string(2)) } +
+            hits("SELECT id, name, image_url FROM artist WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Исполнитель") { Entity.Artist(it) } +
+            hits(
+                "SELECT t.id, t.name, a.image_url FROM track t LEFT JOIN album a ON a.id = t.album_id WHERE t.is_deleted = 0 AND lower(t.name) LIKE ? LIMIT 20",
+                "Трек",
+            ) { Entity.Track(it) } +
+            hits("SELECT id, name, image_url FROM album WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Альбом") { Entity.Album(it) }
+    }
+
+    /** Стек открытых страниц (игра, тайтл, трек, артист…) поверх текущего раздела. */
+    val nav = EntityNav()
+
+    /** id строки mal_media → номер на MAL (для перехода из топов, где есть только локальный id). */
+    fun malRefOf(mediaId: String): Entity.Mal? = graph.sql.queryOne(
+        "SELECT kind, mal_id FROM mal_media WHERE id = ?", listOf(mediaId),
+    ) { Entity.Mal(MediaKind.valueOf(it.string(0)!!), it.long(1)!!) }
 
     /** Android: приложение свёрнуто/развёрнуто. При возврате заново проверяет новые программы. */
     fun setVisible(shown: Boolean) {

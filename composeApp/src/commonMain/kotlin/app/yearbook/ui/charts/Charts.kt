@@ -1,6 +1,7 @@
 package app.yearbook.ui.charts
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -424,13 +425,18 @@ fun CalendarGrid(
 
 /** Рейтинг с горизонтальными полосами. */
 @Composable
-fun RankList(items: List<Ranked>, color: Color, modifier: Modifier = Modifier, valueText: (Ranked) -> String = { Fmt.hours(it.valueMs) }) {
+fun RankList(
+    items: List<Ranked>, color: Color, modifier: Modifier = Modifier,
+    /** Нажатие на строку — открыть страницу (игры, тайтла, артиста…); null — строки не кликабельны. */
+    onOpen: ((Ranked) -> Unit)? = null,
+    valueText: (Ranked) -> String = { Fmt.hours(it.valueMs) },
+) {
     val reveal = rememberReveal(items)
     val maxV = max(items.maxOfOrNull { it.valueMs } ?: 1L, 1L).toFloat()
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEachIndexed { i, r ->
-            Column {
+            Column(if (onOpen != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onOpen(r) } else Modifier) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
                     Text(r.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
