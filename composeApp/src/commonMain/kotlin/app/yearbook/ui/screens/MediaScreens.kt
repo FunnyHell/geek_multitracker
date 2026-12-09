@@ -103,14 +103,17 @@ fun MangaScreen(vm: AppViewModel, width: WidthClass) = MalScreen(vm, width, Medi
 
 /** Телефон: аниме и манга — один пункт нижней панели с вкладками (иначе панель не помещается). */
 @Composable
-fun AnimeMangaScreen(vm: AppViewModel, width: WidthClass) {
+fun MediaScreen(vm: AppViewModel, width: WidthClass) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         SecondaryTabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Аниме") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Манга") })
+            listOf("Музыка", "Аниме", "Манга").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
-        MalScreen(vm, width, if (tab == 0) MediaKind.ANIME else MediaKind.MANGA)
+        when (tab) {
+            0 -> MusicScreen(vm, width)
+            1 -> MalScreen(vm, width, MediaKind.ANIME)
+            else -> MalScreen(vm, width, MediaKind.MANGA)
+        }
     }
 }
 

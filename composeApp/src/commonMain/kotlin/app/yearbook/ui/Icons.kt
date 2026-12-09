@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Собственный минимальный набор контурных иконок 24×24: без зависимости от material-icons
@@ -51,11 +54,38 @@ object AppIcons {
         moveTo(12f, 2f); lineTo(14.2f, 9.2f); lineTo(21.5f, 9.6f); lineTo(15.8f, 14.2f); lineTo(17.8f, 21.4f)
         lineTo(12f, 17.2f); lineTo(6.2f, 21.4f); lineTo(8.2f, 14.2f); lineTo(2.5f, 9.6f); lineTo(9.8f, 9.2f); close()
     }
+    /** Шестерёнка: 8 зубцов вокруг кольца. */
     val Settings = icon("settings") {
-        moveTo(12f, 9f); arcTo(3f, 3f, 0f, true, true, 11.99f, 9f)
-        moveTo(12f, 2f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 22f); moveTo(2f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(22f, 12f)
-        moveTo(4.9f, 4.9f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(19.1f, 19.1f); moveTo(4.9f, 19.1f); lineTo(7f, 17f); moveTo(17f, 7f); lineTo(19.1f, 4.9f)
+        val teeth = 8
+        for (i in 0 until teeth * 4) {
+            val a = (i / (teeth * 4f)) * 2f * PI.toFloat() - PI.toFloat() / (teeth * 2)
+            val r = if ((i / 2) % 2 == 0) 10.2f else 7.6f
+            val x = 12f + r * cos(a); val y = 12f + r * sin(a)
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+        moveTo(15f, 12f); arcTo(3f, 3f, 0f, true, true, 9f, 12f); arcTo(3f, 3f, 0f, true, true, 15f, 12f)
     }
+    /** Солнце — переключатель светлой/тёмной темы. */
+    val ThemeLight = icon("theme-light") {
+        moveTo(16f, 12f); arcTo(4f, 4f, 0f, true, true, 8f, 12f); arcTo(4f, 4f, 0f, true, true, 16f, 12f)
+        moveTo(12f, 2f); lineTo(12f, 4f); moveTo(12f, 20f); lineTo(12f, 22f); moveTo(2f, 12f); lineTo(4f, 12f); moveTo(20f, 12f); lineTo(22f, 12f)
+        moveTo(4.9f, 4.9f); lineTo(6.3f, 6.3f); moveTo(17.7f, 17.7f); lineTo(19.1f, 19.1f); moveTo(4.9f, 19.1f); lineTo(6.3f, 17.7f); moveTo(17.7f, 6.3f); lineTo(19.1f, 4.9f)
+    }
+    /** Луна. */
+    val ThemeDark = icon("theme-dark") {
+        moveTo(20f, 14.5f); arcTo(8.5f, 8.5f, 0f, true, true, 9.5f, 4f); arcTo(7f, 7f, 0f, false, false, 20f, 14.5f); close()
+    }
+    /** Медиа: экран с нотой. */
+    val Media = icon("media") {
+        moveTo(3f, 5f); lineTo(21f, 5f); lineTo(21f, 17f); lineTo(3f, 17f); close(); moveTo(8f, 21f); lineTo(16f, 21f)
+        moveTo(10f, 8.5f); lineTo(15f, 11f); lineTo(10f, 13.5f); close()
+    }
+    val Search = icon("search") {
+        moveTo(17f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 4f, 10.5f); arcTo(6.5f, 6.5f, 0f, true, true, 17f, 10.5f)
+        moveTo(15.5f, 15.5f); lineTo(21f, 21f)
+    }
+    val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
     val Play = icon("play") { moveTo(7f, 4f); lineTo(19f, 12f); lineTo(7f, 20f); close() }
     val Stop = icon("stop") { moveTo(6f, 6f); lineTo(18f, 6f); lineTo(18f, 18f); lineTo(6f, 18f); close() }
     val Add = icon("add") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }

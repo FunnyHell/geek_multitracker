@@ -1,6 +1,13 @@
 package app.yearbook.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.luminance
+import app.yearbook.ui.screens.MediaScreen
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -36,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
-import app.yearbook.ui.screens.AnimeMangaScreen
 import app.yearbook.ui.screens.AnimeScreen
 import app.yearbook.ui.screens.MangaScreen
 import app.yearbook.ui.screens.GamesScreen
@@ -50,6 +56,8 @@ import app.yearbook.ui.theme.YearbookTheme
 enum class Destination(val title: String, val icon: ImageVector) {
     OVERVIEW("Обзор", AppIcons.Overview),
     GAMES("Игры", AppIcons.Games),
+    /** Только телефон: музыка, аниме и манга одной вкладкой, чтобы нижняя панель не переполнялась. */
+    MEDIA("Медиа", AppIcons.Media),
     MUSIC("Музыка", AppIcons.Music),
     ANIME("Аниме", AppIcons.Anime),
     MANGA("Манга", AppIcons.Manga),
@@ -73,27 +81,49 @@ fun currentWidthClass(): WidthClass {
     }
 }
 
+/** Действия верхней строки, доступные с любого экрана (на телефоне нет места в нижней панели). */
+class AppActions(val openSettings: (() -> Unit)?, val isDark: Boolean, val toggleTheme: () -> Unit)
+
+val LocalAppActions = staticCompositionLocalOf<AppActions?> { null }
+
 @Composable
 fun YearbookApp(vm: AppViewModel) {
-    YearbookTheme {
+    val mode by vm.themeMode.collectAsState()
+    val palette by vm.palette.collectAsState()
+    YearbookTheme(mode, palette, dynamic = vm.platform::dynamicColors) {
         var destination by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
         val width = currentWidthClass()
+        val compact = width == WidthClass.COMPACT
         // Телефон — нижняя панель; планшет и обычное окно — рейка; широкое окно — постоянное меню.
         val layout = when (width) {
             WidthClass.COMPACT -> NavigationSuiteType.NavigationBar
             WidthClass.MEDIUM, WidthClass.EXPANDED -> NavigationSuiteType.NavigationRail
             WidthClass.LARGE -> NavigationSuiteType.NavigationDrawer
         }
-        val items = if (width == WidthClass.COMPACT) Destination.entries.filter { it != Destination.SETTINGS && it != Destination.MANGA } else Destination.entries
+        // На телефоне пять пунктов: Обзор, Игры, Медиа, Привычки, Итоги; настройки — значком сверху.
+        val phone = listOf(Destination.OVERVIEW, Destination.GAMES, Destination.MEDIA, Destination.HABITS, Destination.WRAPPED)
+        val items = if (compact) phone else Destination.entries.filter { it != Destination.MEDIA }
+        // Пункт, которого нет в текущей раскладке (окно сузили/расширили), сводим к ближайшему.
+        val current = when {
+            compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA) -> Destination.MEDIA
+            !compact && destination == Destination.MEDIA -> Destination.MUSIC
+            else -> destination
+        }
+        val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val actions = AppActions(
+            openSettings = { destination = Destination.SETTINGS }.takeIf { compact },
+            isDark = dark,
+            toggleTheme = { vm.toggleDark(dark) },
+        )
         NavigationSuiteScaffold(
             layoutType = layout,
             navigationSuiteItems = {
                 items.forEach { d ->
                     item(
-                        selected = d == destination,
+                        selected = d == current,
                         onClick = { destination = d },
                         icon = { Icon(d.icon, contentDescription = d.title) },
-                        label = { Text(d.title) },
+                        label = { Text(d.title, maxLines = 1, softWrap = false) },
                     )
                 }
             },
@@ -103,46 +133,108 @@ fun YearbookApp(vm: AppViewModel) {
                 color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
             ) {
-                when (destination) {
-                    Destination.OVERVIEW -> OverviewScreen(vm, width, onOpenSettings = { destination = Destination.SETTINGS })
-                    Destination.GAMES -> GamesScreen(vm)
-                    Destination.MUSIC -> MusicScreen(vm, width)
-                    Destination.ANIME -> if (width == WidthClass.COMPACT) AnimeMangaScreen(vm, width) else AnimeScreen(vm, width)
-                    Destination.MANGA -> MangaScreen(vm, width)
-                    Destination.HABITS -> HabitsScreen(vm)
-                    Destination.WRAPPED -> WrappedScreen(vm, width)
-                    Destination.SETTINGS -> SettingsScreen(vm)
+                // На сверхшироком экране содержимое центрируется: формы узкие, статистика шире.
+                val maxWidth = when (current) {
+                    Destination.SETTINGS -> 860.dp
+                    Destination.HABITS, Destination.GAMES -> 1500.dp
+                    else -> 1400.dp
+                }
+                CompositionLocalProvider(LocalAppActions provides actions) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
+                            when (current) {
+                                Destination.OVERVIEW -> OverviewScreen(vm, width, onOpenSettings = { destination = Destination.SETTINGS })
+                                Destination.GAMES -> GamesScreen(vm)
+                                Destination.MEDIA -> MediaScreen(vm, width)
+                                Destination.MUSIC -> MusicScreen(vm, width)
+                                Destination.ANIME -> AnimeScreen(vm, width)
+                                Destination.MANGA -> MangaScreen(vm, width)
+                                Destination.HABITS -> HabitsScreen(vm)
+                                Destination.WRAPPED -> WrappedScreen(vm, width)
+                                Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** Переключатель периода: год/месяц и стрелки. Общий для всех аналитических экранов. */
+/** Значки верхней строки: тема и (на телефоне) настройки. */
+@Composable
+fun TopActions(showSettings: Boolean = true) {
+    val a = LocalAppActions.current ?: return
+    IconButton(onClick = a.toggleTheme) {
+        Icon(if (a.isDark) AppIcons.ThemeLight else AppIcons.ThemeDark, if (a.isDark) "Светлая тема" else "Тёмная тема")
+    }
+    if (showSettings) a.openSettings?.let { IconButton(onClick = it) { Icon(AppIcons.Settings, "Настройки") } }
+}
+
+/** Сообщение о результате действия: успех — спокойным цветом с ✓, ошибка — красным. */
+@Composable
+fun StatusMessage(text: String?, modifier: Modifier = Modifier) {
+    if (text.isNullOrBlank()) return
+    val pending = text == "…"
+    val error = !pending && (text.startsWith("Ошибка") || text.contains("недоступно") || text.contains("Ошибка:"))
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = if (error) colors.errorContainer else if (pending) colors.surfaceContainerHigh else colors.primaryContainer,
+        contentColor = if (error) colors.onErrorContainer else if (pending) colors.onSurfaceVariant else colors.onPrimaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Text(
+            (if (pending) "Подождите…" else if (error) "⚠ " else "✓ ") + if (pending) "" else text,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/**
+ * Переключатель периода: год/месяц и стрелки. Общий для всех аналитических экранов.
+ * На телефоне — две строки (период + значки, затем стрелки и режим), чтобы ничего не сжималось.
+ */
 @Composable
 fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (() -> Unit)? = null) {
     val choice by vm.period.collectAsState()
     val dataStart by vm.dataStart.collectAsState()
     val canPrev = remember(choice, dataStart) { vm.isAvailable(choice.previous()) }
     val canNext = remember(choice, dataStart) { vm.isAvailable(choice.next()) }
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(enabled = canPrev, onClick = { vm.setPeriod(choice.previous()) }) {
-            if (canPrev) Icon(AppIcons.Back, "Предыдущий период")
-        }
-        Text(choice.label(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    val compact = LocalAppActions.current?.openSettings != null
+    val prev = @Composable {
+        IconButton(enabled = canPrev, onClick = { vm.setPeriod(choice.previous()) }) { if (canPrev) Icon(AppIcons.Back, "Предыдущий период") }
+    }
+    val next = @Composable {
+        IconButton(enabled = canNext, onClick = { vm.setPeriod(choice.next()) }) { if (canNext) Icon(AppIcons.Next, "Следующий период") }
+    }
+    val modes = @Composable {
         FilterChip(selected = choice is PeriodChoice.Year, onClick = vm::yearMode, label = { Text("Год") })
         Spacer(Modifier.width(6.dp))
         FilterChip(selected = choice is PeriodChoice.Month, onClick = vm::monthMode, label = { Text("Месяц") })
-        IconButton(enabled = canNext, onClick = { vm.setPeriod(choice.next()) }) {
-            if (canNext) Icon(AppIcons.Next, "Следующий период")
+    }
+    if (compact) {
+        Column(modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(choice.label(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                TopActions()
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) { prev(); modes(); next() }
         }
-        // На телефоне «Настройки» не помещаются в нижнюю панель — вход с экрана «Обзор».
-        if (onOpenSettings != null) IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, "Настройки") }
+    } else {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            prev()
+            Text(choice.label(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            modes()
+            next()
+            TopActions()
+        }
     }
 }
 
 @Composable
-fun SectionCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun SectionCard(title: String, modifier: Modifier = Modifier.fillMaxWidth(), content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

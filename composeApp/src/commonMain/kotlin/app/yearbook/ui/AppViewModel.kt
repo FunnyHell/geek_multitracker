@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
 import app.yearbook.AppGraph
+import app.yearbook.ui.theme.Palette
+import app.yearbook.ui.theme.ThemeMode
 import app.yearbook.analytics.Ranked
 import app.yearbook.sql.queryOne
 import app.yearbook.domain.MalListStatus
@@ -70,7 +72,13 @@ interface Platform {
     suspend fun detectSteamId(): String? = null
     /** Установленные приложения для белого списка UsageStats (Android); на десктопе — пусто. */
     suspend fun installedApps(): List<InstalledApp> = emptyList()
+    /** Системная цветовая схема (Android 12+ Material You); null — платформа не поддерживает. */
+    fun dynamicColors(dark: Boolean): androidx.compose.material3.ColorScheme? = null
+    val supportsDynamicColors: Boolean get() = false
 }
+
+/** Строка сводки «Подключения»: что подключено и когда пришли последние данные. */
+data class ConnectionInfo(val name: String, val ok: Boolean, val text: String)
 
 /** Заглушка API для чтения локального списка (сеть не нужна). */
 private object NoMalApi : MalApi {
@@ -138,6 +146,9 @@ data class HabitItem(
 data class GameDetail(val id: String, val title: String, val coverUrl: String?, val totalMs: Long, val sessions: Int, val byMonth: List<Pair<Int, Long>>, val sources: Map<String, Long>)
 
 @OptIn(FlowPreview::class)
+private const val KEY_THEME = "ui.theme"
+private const val KEY_PALETTE = "ui.palette"
+
 class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     private val todayOffset = graph.clock.utcOffsetMinutes(graph.clock.nowMs())
@@ -305,6 +316,74 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
     // ---------- Настройки ----------
+
+    // ---------- Оформление (локальная настройка устройства) ----------
+
+    val themeMode = MutableStateFlow(
+        runCatching { ThemeMode.valueOf(graph.settings[KEY_THEME] ?: "") }.getOrDefault(ThemeMode.SYSTEM),
+    )
+    val palette = MutableStateFlow(
+        runCatching { Palette.valueOf(graph.settings[KEY_PALETTE] ?: "") }
+            .getOrDefault(if (platform.supportsDynamicColors) Palette.DYNAMIC else Palette.OCEAN),
+    )
+
+    fun setThemeMode(m: ThemeMode) { themeMode.value = m; saveSetting(KEY_THEME, m.name) }
+    fun setPalette(p: Palette) { palette.value = p; saveSetting(KEY_PALETTE, p.name) }
+
+    /** Быстрый переключатель: светлая ↔ тёмная (от текущей видимой). */
+    fun toggleDark(currentlyDark: Boolean) = setThemeMode(if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK)
+
+    // ---------- Сводка подключений ----------
+
+    val connections = MutableStateFlow<List<ConnectionInfo>>(emptyList())
+
+    fun refreshConnections() = io { connections.value = loadConnections() }
+
+    private fun ago(ms: Long?): String {
+        if (ms == null || ms <= 0) return "данных пока нет"
+        val d = graph.clock.nowMs() - ms
+        return "данные " + when {
+            d < 2 * 60_000 -> "только что"
+            d < 3_600_000 -> "${d / 60_000} мин назад"
+            d < 86_400_000 -> "${d / 3_600_000} ч назад"
+            else -> "${d / 86_400_000} дн. назад"
+        }
+    }
+
+    private fun account(provider: String): String? =
+        graph.sql.queryOne("SELECT display_name FROM integration_account WHERE provider = ? AND is_deleted = 0 ORDER BY updated_at DESC LIMIT 1", listOf(provider)) { it.string(0) }
+
+    private fun maxOf(sqlText: String): Long? = graph.sql.queryOne(sqlText, emptyList()) { it.long(0) }
+
+    private fun loadConnections(): List<ConnectionInfo> = buildList {
+        val steamId = graph.settings[Settings.STEAM_ID]
+        val steamKey = graph.vault.load(Settings.SECRET_STEAM_KEY) != null
+        add(
+            when {
+                steamId != null && steamKey -> ConnectionInfo("Steam", true, "подключён · " + ago(maxOf("SELECT MAX(updated_at) FROM steam_playtime_snapshot")))
+                steamId != null -> ConnectionInfo("Steam", false, "профиль есть, нужен ключ Web API")
+                else -> ConnectionInfo("Steam", false, "не подключён")
+            },
+        )
+        fun oauth(name: String, provider: String, has: Boolean, last: String) = add(
+            if (has) ConnectionInfo(name, true, "подключён" + (account(provider)?.let { " как $it" } ?: "") + " · " + ago(maxOf(last)))
+            else ConnectionInfo(name, false, "не подключён"),
+        )
+        oauth("Spotify", "SPOTIFY", graph.spotifyProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(started_at) FROM spotify_play")
+        oauth("MyAnimeList", "MAL", graph.malProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(updated_at) FROM mal_list_entry")
+        val peers = graph.sql.query("SELECT display_name, last_sync_at FROM sync_peer") { it.string(0)!! to it.long(1) }
+        add(
+            if (peers.isEmpty() && graph.settings[Settings.RELAY_URI] == null) ConnectionInfo("Синхронизация", false, "устройства не сопряжены")
+            else ConnectionInfo(
+                "Синхронизация", true,
+                peers.joinToString(", ") { (n, at) -> n + " (" + (at?.let { ago(it).removePrefix("данные ") } ?: "ещё не было") + ")" }
+                    .ifEmpty { "через relay" },
+            ),
+        )
+        if (!platform.isDesktop) {
+            add(ConnectionInfo("Статистика приложений", platform.hasUsageAccess, if (platform.hasUsageAccess) "доступ выдан" else "нужен доступ к статистике использования"))
+        }
+    }
 
     fun setting(key: String): String? = graph.settings[key]
     fun saveSetting(key: String, value: String?) = io { graph.settings[key] = value?.trim()?.ifEmpty { null } }

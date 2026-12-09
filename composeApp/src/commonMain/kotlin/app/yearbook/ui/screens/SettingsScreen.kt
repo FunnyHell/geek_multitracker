@@ -1,5 +1,21 @@
 package app.yearbook.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import app.yearbook.ui.AppIcons
+import app.yearbook.ui.StatusMessage
+import app.yearbook.ui.TopActions
+import app.yearbook.ui.theme.Palette
+import app.yearbook.ui.theme.ThemeMode
+import app.yearbook.ui.theme.paletteScheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -41,17 +57,30 @@ import app.yearbook.ui.SectionCard
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
+fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
-    fun run(block: suspend () -> String) { scope.launch { message = runCatching { block() }.getOrElse { "Ошибка: ${it.message}" } } }
+    fun run(block: suspend () -> String) {
+        scope.launch {
+            message = "…"
+            message = runCatching { block() }.getOrElse { "Ошибка: ${it.message}" }
+            vm.refreshConnections()
+        }
+    }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).widthIn(max = 760.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Настройки", style = MaterialTheme.typography.headlineMedium)
-        message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(AppIcons.Back, "Назад") }
+            Text("Настройки", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            TopActions(showSettings = false)
+        }
+        StatusMessage(message)
+
+        ConnectionsCard(vm)
+        AppearanceCard(vm)
 
         SectionCard("Это устройство") {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
@@ -154,11 +183,55 @@ private fun kindName(k: GameMatchKind) = when (k) {
     GameMatchKind.ANDROID_PACKAGE -> "Пакет Android"
 }
 
+/** Что подключено — видно сразу, без чтения технического статуса коллекторов. */
+@Composable
+private fun ConnectionsCard(vm: AppViewModel) {
+    val list by vm.connections.collectAsState()
+    LaunchedEffect(Unit) { vm.refreshConnections() }
+    SectionCard("Подключения") {
+        list.forEach { c ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(10.dp).clip(CircleShape)
+                        .background(if (c.ok) Color(0xFF3DDC97) else MaterialTheme.colorScheme.outline),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(c.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.width(140.dp))
+                Text(c.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceCard(vm: AppViewModel) {
+    val mode by vm.themeMode.collectAsState()
+    val palette by vm.palette.collectAsState()
+    SectionCard("Оформление") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ThemeMode.entries.forEach { m -> FilterChip(selected = m == mode, onClick = { vm.setThemeMode(m) }, label = { Text(m.title) }) }
+        }
+        Text("Палитра", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Palette.entries.filter { it != Palette.DYNAMIC || vm.platform.supportsDynamicColors }.forEach { p ->
+                FilterChip(
+                    selected = p == palette, onClick = { vm.setPalette(p) }, label = { Text(p.title) },
+                    leadingIcon = {
+                        val dot = if (p == Palette.DYNAMIC) MaterialTheme.colorScheme.primary else paletteScheme(p, mode == ThemeMode.DARK).primary
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
+                    },
+                )
+            }
+        }
+        if (vm.platform.supportsDynamicColors) EmptyHint("«Цвета системы» берут оттенок из обоев телефона (Material You).")
+    }
+}
+
 @Composable
 private fun CollectorStatusCard(vm: AppViewModel) {
     val status by vm.platform.collectorStatus.collectAsState()
-    SectionCard("Источники данных") {
-        if (status.isEmpty()) EmptyHint("Коллекторы не запущены.")
+    if (status.isEmpty()) return
+    SectionCard("Сборщики данных (подробно)") {
         status.values.sortedBy { it.id }.forEach { s ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.id, modifier = Modifier.weight(1f))

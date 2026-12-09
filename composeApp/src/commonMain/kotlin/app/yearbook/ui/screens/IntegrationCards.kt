@@ -1,5 +1,6 @@
 package app.yearbook.ui.screens
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -47,9 +48,7 @@ private fun Step(n: Int, text: String) {
 }
 
 @Composable
-private fun Status(message: String?) {
-    message?.let { Text(it, color = if (it.startsWith("Ошибка")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
-}
+private fun Status(message: String?) = app.yearbook.ui.StatusMessage(message)
 
 @Composable
 private fun LinkButton(vm: AppViewModel, text: String, url: String) {
@@ -76,7 +75,7 @@ fun SteamCard(vm: AppViewModel) {
     SectionCard("Steam") {
         Text(
             when {
-                current != null && hasKey -> "Подключён: профиль $current"
+                current != null && hasKey -> "✓ Подключён: профиль $current"
                 else -> "Нужны две вещи: ваш профиль и личный ключ Web API (бесплатно, 1 минута)."
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -110,6 +109,7 @@ fun SteamCard(vm: AppViewModel) {
             )
             TextButton(enabled = key.isNotBlank(), onClick = {
                 vm.saveSecret(Settings.SECRET_STEAM_KEY, key); key = ""; hasKey = true
+                run { vm.platform.reloadCollectors(); vm.refreshConnections(); "Ключ сохранён. Библиотека Steam подтянется в течение пары минут." }
             }) { Text("Сохранить") }
         }
 
@@ -137,13 +137,23 @@ fun OAuthCard(
     var ownId by remember { mutableStateOf(vm.setting(clientIdKey).orEmpty()) }
     var showOwn by remember { mutableStateOf(false) }
     val ready = ownId.isNotBlank() || builtIn != null
+    val connections by vm.connections.collectAsState()
+    val info = connections.firstOrNull { it.name == title }
 
     SectionCard(title) {
+        if (info?.ok == true) {
+            Text("✓ ${info.text.replaceFirstChar { it.uppercase() }}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyLarge)
+        }
         if (ready) {
-            Button(onClick = {
-                run { vm.platform.login(provider).getOrThrow(); vm.platform.reloadCollectors(); "$title подключён" }
-            }) { Text("Войти в $title") }
-            EmptyHint("Откроется браузер: войдите и разрешите доступ — окно можно будет закрыть.")
+            val connected = info?.ok == true
+            val onClick = {
+                run {
+                    vm.platform.login(provider).getOrThrow(); vm.platform.reloadCollectors(); vm.refreshConnections()
+                    "$title подключён. Данные подтянутся в течение пары минут."
+                }
+            }
+            if (connected) OutlinedButton(onClick = onClick) { Text("Войти заново") } else Button(onClick = onClick) { Text("Войти в $title") }
+            if (!connected) EmptyHint("Откроется браузер: войдите и разрешите доступ — окно можно будет закрыть.")
         } else {
             EmptyHint("Один раз зарегистрируйте своё приложение у $title — это бесплатно. Потом здесь останется только кнопка «Войти».")
         }

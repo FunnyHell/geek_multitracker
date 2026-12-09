@@ -65,17 +65,17 @@ class SyncCoordinator(
             lines += runCatching {
                 val r = client.sync(host, p, graph.syncSession(), secret)
                 remember(r, host)
-                "$name: ↑${r.sent} ↓${r.received.applied}"
-            }.getOrElse { "$name: недоступно (${it.message})" }
+                "$name — синхронизировано: отправлено ${r.sent}, получено ${r.received.applied}"
+            }.getOrElse { "Ошибка: $name недоступно (${it.message})" }
         }
         graph.relayConfig()?.let { cfg ->
             lines += runCatching {
                 val r = RelaySync(graph.sql, graph.engine, graph.identity.deviceId, cfg).syncOnce(RelayHttpApi(graph.http, cfg.url))
-                "relay: ↑${r.pushed} ↓${r.applied.applied}"
-            }.getOrElse { "relay: ${it.message}" }
+                "Relay — синхронизировано: отправлено ${r.pushed}, получено ${r.applied.applied}"
+            }.getOrElse { "Ошибка: relay — ${it.message}" }
         }
         graph.engine.compact()
-        (if (lines.isEmpty()) "Нет сопряжённых устройств и relay" else lines.joinToString("\n")).also { lastMessage = it }
+        (if (lines.isEmpty()) "Ошибка: нет сопряжённых устройств — сначала сопрягите их по ссылке" else lines.joinToString("\n")).also { lastMessage = it }
     }
 
     /** Пир, найденный широковещательным анонсом: обновляем адрес, если он сопряжён. */

@@ -83,6 +83,13 @@ class MainActivity : ComponentActivity() {
 class AndroidPlatform(private val activity: MainActivity) : Platform {
     private val app get() = activity.application as YearbookApplication
     override val isDesktop = false
+
+    override val supportsDynamicColors: Boolean get() = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+
+    override fun dynamicColors(dark: Boolean): androidx.compose.material3.ColorScheme? =
+        if (!supportsDynamicColors) null
+        else if (dark) androidx.compose.material3.dynamicDarkColorScheme(activity)
+        else androidx.compose.material3.dynamicLightColorScheme(activity)
     private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
     override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
 

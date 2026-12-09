@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Синхронизация в локальной сети идёт по ws:// на адрес ПК (192.168.x.x / 10.x.x.x): у локального адреса нет
+  TLS-сертификата. Содержимое при этом зашифровано и аутентифицировано самим протоколом (HKDF от общего
+  секрета сопряжения + AEAD), поэтому незашифрованный транспорт разрешён. Внешние API (Steam, Spotify, MAL) — https.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
