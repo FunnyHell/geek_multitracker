@@ -68,9 +68,9 @@ class UsageStatsCollector(
     override fun interval(state: HostState): Duration = 1.hours
 
     override suspend fun collect() {
-        val apps = sql.query("SELECT id, package_name, game_id FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0") {
-            Triple(it.string(0)!!, it.string(1)!!, it.string(2))
-        }.associateBy { it.second }
+        val apps = sql.query(
+            "SELECT id, package_name, game_id, habit_id FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0 AND package_name NOT LIKE 'exe:%'",
+        ) { listOf(it.string(0)!!, it.string(1)!!, it.string(2), it.string(3)) }.associateBy { it[1]!! }
         if (apps.isEmpty()) return
         val cursorKey = "usage_cursor"
         val now = nowMs()
@@ -95,14 +95,17 @@ class UsageStatsCollector(
         val open = sessions.lastOrNull()?.takeIf { it.endMs == now }
         for (s in sessions) {
             if (s === open) continue
-            val (appId, _, gameId) = apps.getValue(s.packageName)
+            val (appId, _, gameId, habitId) = apps.getValue(s.packageName)
             val id = Ids.v5("usage:${ingest.deviceId}:${s.packageName}:${s.startMs}")
             ingest.writerForCollectors.write {
                 upsert(
                     "activity_session",
                     mapOf(
-                        "id" to id, "kind" to (if (gameId != null) SessionKind.GAME else SessionKind.APP).name,
-                        "source" to SessionSource.ANDROID_USAGE.name, "game_id" to gameId, "app_id" to appId,
+                        // Игра → сессия игры; привязано к привычке → сессия привычки (app_id по схеме пуст); иначе — приложение.
+                        "id" to id,
+                        "kind" to when { gameId != null -> SessionKind.GAME; habitId != null -> SessionKind.HABIT; else -> SessionKind.APP }.name,
+                        "source" to SessionSource.ANDROID_USAGE.name, "game_id" to gameId,
+                        "app_id" to appId.takeIf { habitId == null || gameId != null }, "habit_id" to habitId.takeIf { gameId == null },
                         "started_at" to s.startMs, "ended_at" to s.endMs, "utc_offset_min" to ingest.utcOffset(s.startMs),
                     ),
                 )

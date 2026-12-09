@@ -32,15 +32,20 @@ class ProcessCollector(
     override val id = "process"
     override val kind = CollectorKind.LOCAL_OBSERVE
 
-    private class Active(val sessionId: String, var lastSeen: Long, var activeMs: Long, var lastTick: Long)
+    private class Active(val sessionId: String, var lastSeen: Long, var activeMs: Long, var lastTick: Long, val isGame: Boolean = true)
 
     private val active = HashMap<String, Active>()
     private val gameIds = HashMap<String, String>()
     private var recognizer: GameRecognizer = GameRecognizer(emptyList(), probe::steamLibrary)
     private var rulesVersion: Long = -1
 
+    /** Приложение, выбранное пользователем на ПК (tracked_app с package_name = "exe:<имя.exe>"). */
+    private class DesktopApp(val id: String, val label: String, val gameId: String?, val habitId: String?)
+    private var apps: Map<String, DesktopApp> = emptyMap()
+    private var appsVersion: Long = -1
+
     /** Есть ли сейчас запущенная игра (для адаптивных интервалов других коллекторов). */
-    val gameRunning: Boolean get() = active.isNotEmpty()
+    val gameRunning: Boolean get() = active.values.any { it.isGame }
 
     override fun interval(state: HostState): Duration = if (active.isNotEmpty()) 15.seconds else 10.seconds
 
@@ -52,17 +57,38 @@ class ProcessCollector(
 
     fun tick(snapshot: ProcessSnapshot) {
         reloadRulesIfChanged()
+        reloadAppsIfChanged()
         val now = nowMs()
-        val seen = recognizer.recognize(snapshot)
+        val seen = ArrayList<Seen>()
+        for (g in recognizer.recognize(snapshot)) seen += Seen(g.stableKey, g.pids) {
+            val gameId = g.gameId ?: gameIds.getOrPut(g.stableKey) { ingest.ensureGame(g.key) }
+            ingest.openSession(SessionKind.GAME, SessionSource.PROCESS, now, gameId = gameId, rawLabel = g.label)
+        }
+        if (apps.isNotEmpty()) {
+            val known = seen.mapTo(HashSet()) { it.key }
+            snapshot.processes.groupBy { it.name.lowercase() }.forEach { (exe, procs) ->
+                val app = apps[exe] ?: return@forEach
+                val pids = procs.mapTo(HashSet()) { it.pid }
+                // Игра, выбранная вручную: ключ — id игры, так что пресет и ручной выбор не дают двух сессий.
+                val key = app.gameId ?: "app:${app.id}"
+                if (key in known) return@forEach
+                known += key
+                seen += Seen(key, pids, isGame = app.gameId != null) {
+                    when {
+                        app.gameId != null -> ingest.openSession(SessionKind.GAME, SessionSource.PROCESS, now, gameId = app.gameId, rawLabel = app.label)
+                        app.habitId != null -> ingest.openSession(SessionKind.HABIT, SessionSource.PROCESS, now, habitId = app.habitId, rawLabel = app.label)
+                        else -> ingest.openSession(SessionKind.APP, SessionSource.PROCESS, now, appId = app.id, rawLabel = app.label)
+                    }
+                }
+            }
+        }
         val seenKeys = HashSet<String>()
         for (g in seen) {
-            val key = g.stableKey
+            val key = g.key
             seenKeys += key
             val a = active[key]
             if (a == null) {
-                val gameId = g.gameId ?: gameIds.getOrPut(key) { ingest.ensureGame(g.key) }
-                val sessionId = ingest.openSession(SessionKind.GAME, SessionSource.PROCESS, now, gameId = gameId, rawLabel = g.label)
-                active[key] = Active(sessionId, now, 0, now)
+                active[key] = Active(g.open(), now, 0, now, g.isGame)
                 continue
             }
             val focused = snapshot.foregroundPid?.let { it in g.pids } ?: false
@@ -84,6 +110,24 @@ class ProcessCollector(
     override suspend fun stop() {
         for (a in active.values) ingest.closeSession(a.sessionId, a.lastSeen, a.activeMs)
         active.clear()
+    }
+
+    private class Seen(val key: String, val pids: Set<Long>, val isGame: Boolean = true, val open: () -> String)
+
+    private fun reloadAppsIfChanged() {
+        val version = sql.query("SELECT COALESCE(MAX(updated_at), 0) + COUNT(*) FROM tracked_app") { it.long(0) ?: 0L }.first()
+        if (version == appsVersion) return
+        appsVersion = version
+        apps = sql.query(
+            "SELECT id, package_name, label, game_id, habit_id FROM tracked_app " +
+                "WHERE is_enabled = 1 AND is_deleted = 0 AND package_name LIKE '${DESKTOP_PREFIX}%'",
+        ) { it.string(1)!!.removePrefix(DESKTOP_PREFIX).lowercase() to DesktopApp(it.string(0)!!, it.string(2)!!, it.string(3), it.string(4)) }
+            .toMap()
+    }
+
+    companion object {
+        /** tracked_app.package_name для ПК-приложений: "exe:obsidian.exe" (на Android — имя пакета). */
+        const val DESKTOP_PREFIX = "exe:"
     }
 
     /** Правила перечитываются, только если таблица game_rule менялась (по максимальному updated_at). */

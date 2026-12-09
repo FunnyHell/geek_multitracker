@@ -95,27 +95,10 @@ fun SettingsScreen(vm: AppViewModel) {
         MalCard(vm)
         MetadataCard(vm, secretField = { k, l -> SecretField(vm, k, l) }, settingField = { k, l -> SettingField(vm, k, l) })
 
-        if (!vm.platform.isDesktop) TrackedAppsCard(vm) else RulesCard(vm)
+        AppsCard(vm)
+        if (vm.platform.isDesktop) RulesCard(vm)
 
         CollectorStatusCard(vm)
-    }
-}
-
-@Composable
-private fun TrackedAppsCard(vm: AppViewModel) {
-    val tracked by vm.trackedApps.collectAsState()
-    var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
-    LaunchedEffect(Unit) { vm.refreshTrackedApps(); apps = vm.platform.installedApps() }
-    SectionCard("Мобильные игры и читалки") {
-        EmptyHint("Время в отмеченных приложениях берётся из системной статистики использования. Игры попадают в «Игры».")
-        if (!vm.platform.hasUsageAccess) Button(onClick = vm.platform::requestUsageAccess) { Text("Выдать доступ к статистике") }
-        apps.sortedWith(compareByDescending<InstalledApp> { it.packageName in tracked }.thenByDescending { it.isGame }.thenBy { it.label })
-            .take(60).forEach { a ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = a.packageName in tracked, onCheckedChange = { vm.setTracked(a, it) })
-                    Text(a.label + if (a.isGame) " · игра" else "", modifier = Modifier.weight(1f))
-                }
-            }
     }
 }
 

@@ -36,6 +36,8 @@ class PeriodStats(
     val topManga: List<Ranked>,
     val animeGenres: List<Ranked>,
     val mangaGenres: List<Ranked>,
+    /** Время в читалках манги (приложения с категорией MANGA). */
+    val mangaApps: List<Ranked>,
     val habits: List<Ranked>,
     val streaks: List<HabitStreak>,
     val heatmap: Array<LongArray>,
@@ -77,7 +79,16 @@ object StatsCalculator {
         }
 
         data.habits.forEach { add(habitCategory(it.category), it.interval) }
-        data.apps.forEach { add(if (it.category == "READER") ActivityCategory.BOOKS else ActivityCategory.APPS, it.interval) }
+        data.apps.forEach {
+            add(
+                when (it.category) {
+                    "READER" -> ActivityCategory.BOOKS
+                    "MANGA" -> ActivityCategory.MANGA
+                    else -> ActivityCategory.APPS
+                },
+                it.interval,
+            )
+        }
         data.plays.forEach { add(ActivityCategory.MUSIC, it.interval) }
 
         val animeRows = data.mal.filter { it.kind == "ANIME" }
@@ -176,6 +187,9 @@ object StatsCalculator {
             topManga = topManga.take(TOP * 5),
             animeGenres = animeGenreAgg.toRanked(),
             mangaGenres = mangaGenreAgg.toRanked(),
+            mangaApps = data.apps.filter { it.category == "MANGA" }.groupBy { it.appId }.map { (id, r) ->
+                Ranked(id, r.first().label, null, Intervals.total(r.map { it.interval }), r.size)
+            }.sortedByDescending { it.valueMs },
             habits = habits,
             streaks = streaks,
             heatmap = Intervals.heatmap(allUnion),

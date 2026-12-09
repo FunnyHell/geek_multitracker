@@ -128,6 +128,7 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
         runCatching { daemon.text("POST", "/pair", uri, timeout = Duration.ofMinutes(2)) }
     }
     override fun userFunFactsJson(): String? = File(DataDir.path, "equivalents.json").takeIf { it.exists() }?.readText()
+    override suspend fun installedApps(): List<app.yearbook.ui.InstalledApp> = withContext(Dispatchers.IO) { InstalledAppsScanner.scan() }
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
 
     override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {

@@ -79,7 +79,25 @@ private object NoMalApi : MalApi {
     override suspend fun mangaList() = emptyList<MalEntry>()
 }
 
-data class InstalledApp(val packageName: String, val label: String, val isGame: Boolean)
+/**
+ * Установленное приложение. packageName — имя пакета на Android или "exe:<имя.exe>" на ПК.
+ * isGame / isManga — подсказки сканера (системная категория, путь установки, известные читалки).
+ */
+data class InstalledApp(
+    val packageName: String,
+    val label: String,
+    val isGame: Boolean,
+    val isManga: Boolean = false,
+    val detail: String? = null,
+)
+
+/** Что делать со временем в приложении. */
+sealed interface AppAssignment {
+    data object None : AppAssignment
+    data object Game : AppAssignment
+    data class Category(val category: AppCategory) : AppAssignment
+    data class Habit(val habitId: String) : AppAssignment
+}
 
 data class RuleItem(val id: String, val kind: GameMatchKind, val pattern: String, val title: String?, val titleRegex: String?, val isIgnore: Boolean)
 
@@ -320,28 +338,48 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         return id
     }
 
-    // ---------- Белый список приложений (Android) ----------
+    // ---------- Отслеживаемые приложения (Android: UsageStats, ПК: процессы) ----------
 
-    val trackedApps = MutableStateFlow<Set<String>>(emptySet())
+    val appAssignments = MutableStateFlow<Map<String, AppAssignment>>(emptyMap())
 
     fun refreshTrackedApps() = io {
-        trackedApps.value = graph.sql.query("SELECT package_name FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0") { it.string(0)!! }.toSet()
+        appAssignments.value = graph.sql.query(
+            "SELECT package_name, category, game_id, habit_id FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0",
+        ) {
+            it.string(0)!! to when {
+                it.string(2) != null -> AppAssignment.Game
+                it.string(3) != null -> AppAssignment.Habit(it.string(3)!!)
+                else -> AppAssignment.Category(AppCategory.valueOf(it.string(1)!!))
+            }
+        }.toMap()
     }
 
-    fun setTracked(app: InstalledApp, enabled: Boolean) = io {
+    fun assignApp(app: InstalledApp, assignment: AppAssignment) = io {
+        val desktop = app.packageName.startsWith("exe:")
+        val id = if (desktop) Ids.v5("desktop-app:${app.packageName.lowercase()}") else Ids.androidApp(app.packageName)
+        val gameId = if (assignment == AppAssignment.Game) {
+            // Игра сливается с той же игрой с других устройств и из Steam по названию.
+            graph.ingest.ensureGame(GameKey(app.label, if (desktop) GamePlatform.PC else GamePlatform.ANDROID))
+        } else null
         graph.writer.write {
             upsert(
                 "tracked_app",
                 mapOf(
-                    "id" to Ids.androidApp(app.packageName), "package_name" to app.packageName, "label" to app.label,
-                    "category" to (if (app.isGame) AppCategory.GAME else AppCategory.READER).name,
-                    // Мобильная игра — это игра: её время попадает в «Игры» и сливается с ПК-версией по названию.
-                    "game_id" to if (app.isGame) graph.ingest.ensureGame(GameKey(app.label, GamePlatform.ANDROID)) else null,
-                    "is_enabled" to enabled,
+                    "id" to id, "package_name" to app.packageName, "label" to app.label,
+                    "category" to when (assignment) {
+                        AppAssignment.Game -> AppCategory.GAME
+                        is AppAssignment.Category -> assignment.category
+                        else -> AppCategory.OTHER
+                    }.name,
+                    "game_id" to gameId,
+                    "habit_id" to (assignment as? AppAssignment.Habit)?.habitId,
+                    "is_enabled" to (assignment != AppAssignment.None),
                 ),
             )
         }
-        trackedApps.value = if (enabled) trackedApps.value + app.packageName else trackedApps.value - app.packageName
+        appAssignments.value = if (assignment == AppAssignment.None) appAssignments.value - app.packageName
+        else appAssignments.value + (app.packageName to assignment)
+        platform.reloadCollectors()
     }
 
     // ---------- Правила распознавания игр (десктоп) ----------

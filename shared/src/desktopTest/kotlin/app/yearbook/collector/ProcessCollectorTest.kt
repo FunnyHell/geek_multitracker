@@ -136,4 +136,25 @@ class ProcessCollectorTest {
         assertEquals(Recognition.Ignored, r.recognize(RunningProcess(2, "StarRail.exe", null), emptyList()))
         assertTrue(Presets.games.isNotEmpty())
     }
+
+    @Test
+    fun userChosenDesktopAppsBecomeHabitAndAppSessions() {
+        val sql = JdbcSqlPort.withSchema()
+        var now = 1_000_000L
+        val writer = SyncWriter(sql, DeviceIdentity.load(sql) { now }) { now }
+        val ingest = Ingest(sql, writer, FixedOffsetClock(0) { now })
+        val habitId = app.yearbook.habits.HabitService(sql, ingest, { now }).createHabit(
+            "Заметки", app.yearbook.domain.HabitCategory.PROJECT, app.yearbook.domain.HabitUnit.TIME, 0xFF00FF00, "projects", null,
+        )
+        writer.write {
+            upsert("tracked_app", mapOf("id" to "a1", "package_name" to "exe:obsidian.exe", "label" to "Obsidian", "category" to "OTHER", "is_enabled" to true, "habit_id" to habitId))
+            upsert("tracked_app", mapOf("id" to "a2", "package_name" to "exe:mihon.exe", "label" to "Mihon", "category" to "MANGA", "is_enabled" to true))
+        }
+        val collector = ProcessCollector(FakeProbe(), ingest, sql, { now })
+        val snap = ProcessSnapshot(listOf(RunningProcess(5, "Obsidian.exe", null), RunningProcess(6, "mihon.exe", null)), emptyList(), 5, 0)
+        collector.tick(snap); now += 15_000; collector.tick(snap)
+        assertTrue(!collector.gameRunning)
+        val kinds = sql.query("SELECT kind, habit_id, app_id FROM activity_session ORDER BY kind") { listOf(it.string(0), it.string(1), it.string(2)) }
+        assertEquals(listOf(listOf<String?>("APP", null, "a2"), listOf<String?>("HABIT", habitId, null)), kinds)
+    }
 }

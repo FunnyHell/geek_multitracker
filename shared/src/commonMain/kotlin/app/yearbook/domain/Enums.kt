@@ -34,7 +34,8 @@ enum class GameMatchKind {
 
 enum class GenreDomain { GAME, MUSIC, ANIME, MANGA }
 
-enum class AppCategory { GAME, READER, OTHER }
+/** READER — книги, MANGA — читалки манги/комиксов (время идёт в «Мангу»). */
+enum class AppCategory { GAME, READER, MANGA, OTHER }
 
 enum class HabitCategory { BOOK, STUDY, WORKOUT, PROJECT, CUSTOM }
 

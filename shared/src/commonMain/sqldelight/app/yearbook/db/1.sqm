@@ -1,0 +1,2 @@
+-- v1 → v2: приложение можно привязать к привычке (Obsidian → «Заметки», читалка → «Чтение»).
+ALTER TABLE tracked_app ADD COLUMN habit_id TEXT REFERENCES habit(id);

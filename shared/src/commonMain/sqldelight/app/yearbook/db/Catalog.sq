@@ -85,7 +85,9 @@ CREATE TABLE tracked_app (
     label TEXT NOT NULL,
     category TEXT AS AppCategory NOT NULL,
     game_id TEXT REFERENCES game(id),
-    is_enabled INTEGER AS Boolean NOT NULL DEFAULT 1
+    is_enabled INTEGER AS Boolean NOT NULL DEFAULT 1,
+    -- Время в приложении засчитывается привычке (сессии kind = HABIT). v2.
+    habit_id TEXT REFERENCES habit(id)
 );
 
 -- LOCAL-ONLY. Кэш ответов IGDB / RAWG / Steam Store / Spotify artist (по ключу запроса).

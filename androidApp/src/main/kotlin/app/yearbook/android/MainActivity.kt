@@ -146,6 +146,9 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
             .filter { it.packageName != activity.packageName }
-            .map { InstalledApp(it.packageName, pm.getApplicationLabel(it).toString(), it.category == ApplicationInfo.CATEGORY_GAME) }
+            .map {
+                val label = pm.getApplicationLabel(it).toString()
+                InstalledApp(it.packageName, label, it.category == ApplicationInfo.CATEGORY_GAME, app.yearbook.ui.AppHints.isManga(it.packageName, label))
+            }
     }
 }
