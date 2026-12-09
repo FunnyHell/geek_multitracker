@@ -1,5 +1,6 @@
 package app.yearbook.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -124,6 +125,8 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
     val anime = kind == MediaKind.ANIME
     val color = CategoryColors.of(if (anime) ActivityCategory.ANIME else ActivityCategory.MANGA)
     val items by (if (anime) vm.malAnime else vm.malManga).collectAsState()
+    val nav = rememberMalNav()
+    nav.current?.let { MalDetailsPage(vm, it, nav, width); return }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PeriodBar(vm)
         val count = if (anime) s?.animeEpisodes ?: 0 else s?.mangaChapters ?: 0
@@ -167,13 +170,14 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
         if (items.isEmpty()) {
             EmptyHint("Список пуст. Подключите MyAnimeList в настройках — он подтянется вместе с историей по датам.")
         } else {
-            MyList(vm, items, kind, color)
+            MyList(vm, items, kind, color, onOpen = { nav.open(MalRef(kind, it.malId)) })
         }
+        MalSearchCard(vm, kind, nav)
         Spacer(Modifier.height(24.dp))
     }
 }
 
-private fun statusName(st: MalListStatus) = when (st) {
+internal fun statusName(st: MalListStatus) = when (st) {
     MalListStatus.WATCHING -> "Смотрю"
     MalListStatus.READING -> "Читаю"
     MalListStatus.COMPLETED -> "Завершено"
@@ -183,7 +187,7 @@ private fun statusName(st: MalListStatus) = when (st) {
 }
 
 @Composable
-private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, color: androidx.compose.ui.graphics.Color) {
+private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, color: androidx.compose.ui.graphics.Color, onOpen: (MalListItem) -> Unit) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
@@ -208,7 +212,11 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
         groups[selected].orEmpty().forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                    Text(
+                        item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onOpen(item) },
+                    )
                     val unit = if (kind == MediaKind.ANIME) "сер." else "гл."
                     Text(
                         "${item.progress}${item.total?.let { " / $it" } ?: ""} $unit" +

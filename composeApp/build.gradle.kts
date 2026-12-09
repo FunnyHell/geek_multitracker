@@ -1,3 +1,5 @@
+import java.net.HttpURLConnection
+import java.net.URI
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -35,6 +37,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            implementation(libs.compose.components.resources)
             implementation(libs.compose.material3.adaptive)
             implementation(libs.compose.material3.adaptive.layout)
             implementation(libs.compose.material3.adaptive.navigation)
@@ -77,6 +80,9 @@ compose.desktop {
         mainClass = "app.yearbook.ui.desktop.MainKt"
         jvmArgs += listOf("-XX:+UseSerialGC", "-XX:MaxRAMPercentage=25", "-Xss512k", "-XX:TieredStopAtLevel=1")
         nativeDistributions {
+            // Сборка — в build/compose/out, а запускается установленная копия (installDesktop):
+            // работающее приложение не блокирует следующую сборку.
+            outputBaseDir.set(layout.buildDirectory.dir("compose/out"))
             appResourcesRootDir.set(daemonResources)
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             packageName = "yearbook-ui"
@@ -87,5 +93,50 @@ compose.desktop {
             linux { packageName = "yearbook-ui" }
         }
         buildTypes.release.proguard { isEnabled.set(true); configurationFiles.from(project.file("proguard-desktop.pro")) }
+    }
+}
+
+/**
+ * Установка/обновление на этом ПК: %LOCALAPPDATA%\Programs\Yearbook (Linux: ~/.local/share/yearbook-app)
+ * и ярлык в меню «Пуск». Данные и настройки лежат отдельно (%LOCALAPPDATA%\Yearbook) и не трогаются.
+ * Перед копированием штатно закрывает работающий демон; если окно приложения открыто — просит его закрыть.
+ */
+tasks.register("installDesktop") {
+    group = "distribution"
+    dependsOn("createDistributable")
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    val home = System.getProperty("user.home")
+    val local = System.getenv("LOCALAPPDATA") ?: "$home/.local/share"
+    val target = if (windows) File(local, "Programs/Yearbook") else File(home, ".local/share/yearbook-app")
+    val source = layout.buildDirectory.dir("compose/out/main/app/yearbook-ui")
+    val lock = if (windows) File(local, "Yearbook/daemon.lock") else File(home, ".local/share/yearbook/daemon.lock")
+    doLast {
+        // 1) Штатно закрыть демон (порт и токен — в daemon.lock: "<pid> <port> <token>").
+        lock.takeIf { it.exists() }?.readText()?.trim()?.split(" ")?.takeIf { it.size >= 3 }?.let { (_, port, token) ->
+            runCatching {
+                val c = URI("http://127.0.0.1:$port/quit").toURL().openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.setRequestProperty("X-Yearbook-Token", token); c.connectTimeout = 2000; c.readTimeout = 3000
+                c.doOutput = true; c.outputStream.close(); c.responseCode
+                Thread.sleep(2500)
+            }
+        }
+        // 2) Скопировать новую версию.
+        val src = source.get().asFile
+        try {
+            target.mkdirs()
+            target.listFiles()?.forEach { if (!it.deleteRecursively()) throw GradleException("занят файл: $it") }
+            src.copyRecursively(target, overwrite = true)
+        } catch (e: Exception) {
+            throw GradleException("Не удалось обновить ${target}: закройте окно Yearbook и запустите установку ещё раз (${e.message})")
+        }
+        // 3) Ярлык в меню «Пуск».
+        if (windows) {
+            val lnk = File(System.getenv("APPDATA"), "Microsoft/Windows/Start Menu/Programs/Yearbook.lnk")
+            val exe = File(target, "yearbook-ui.exe")
+            val ps = "\$s=(New-Object -ComObject WScript.Shell).CreateShortcut('${lnk.path}'); \$s.TargetPath='${exe.path}'; " +
+                "\$s.WorkingDirectory='${target.path}'; \$s.Save()"
+            providers.exec { commandLine("powershell", "-NoProfile", "-NonInteractive", "-Command", ps) }.result.get()
+        }
+        println("Yearbook установлен: ${target}")
     }
 }

@@ -307,6 +307,26 @@ class MalListService(
         )
     }
 
+    /** Добавить тайтл из каталога в свой список MAL и сразу в локальную БД. */
+    suspend fun addToList(d: MalDetails, status: MalListStatus): String {
+        val inProgress = status == MalListStatus.WATCHING || status == MalListStatus.READING
+        val startDate = if (inProgress) today() else null
+        val updatedAt = api.updateProgress(MalProgressUpdate(kind = d.kind, malId = d.malId, status = status, startDate = startDate))
+        val accountId = sql.queryOne(
+            "SELECT id FROM integration_account WHERE provider = 'MAL' AND is_deleted = 0 ORDER BY updated_at DESC LIMIT 1", emptyList(),
+        ) { it.string(0) } ?: error("Сначала войдите в MyAnimeList")
+        val mediaId = Ids.malMedia(d.kind.name, d.malId)
+        MalCollector(api, ingest, sql).record(
+            accountId, mediaId,
+            MalEntry(
+                d.kind, d.malId, d.title, d.titleEn, d.titleJa, d.mediaType, d.episodes, d.chapters, d.volumes, d.episodeSec,
+                d.imageUrl, d.season, d.genres, status, 0, 0, 0, 0, false, startDate, null, updatedAt,
+            ),
+            baseline = false,
+        )
+        return mediaId
+    }
+
     /** +[delta] к сериям (аниме) или главам (манга). Статус и даты подставляются как на сайте MAL. */
     suspend fun addProgress(item: MalListItem, delta: Int = 1): MalListItem {
         val total = item.total

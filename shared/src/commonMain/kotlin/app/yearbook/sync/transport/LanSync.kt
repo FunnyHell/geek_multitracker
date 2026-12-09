@@ -63,7 +63,20 @@ class LanSyncServer(
 ) {
     private var server: EmbeddedServer<*, *>? = null
 
-    fun start(port: Int = Announcement.DEFAULT_SYNC_PORT) {
+    /**
+     * Запустить сервер. Если порт занят (например, запущен второй экземпляр), сервер не стартует —
+     * ошибка уходит в [onError], а не роняет процесс: CIO привязывается к порту асинхронно,
+     * и необработанное исключение в его корутине завершило бы весь демон.
+     */
+    suspend fun start(port: Int = Announcement.DEFAULT_SYNC_PORT): Boolean {
+        val free = runCatching {
+            val selector = SelectorManager(Dispatchers.IO)
+            try { aSocket(selector).tcp().bind(InetSocketAddress("0.0.0.0", port)).close() } finally { selector.close() }
+        }
+        if (free.isFailure) {
+            onError(IllegalStateException("порт $port занят — входящая синхронизация выключена"))
+            return false
+        }
         server = embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(WebSockets) {
                 pingPeriodMillis = 15_000
@@ -82,6 +95,7 @@ class LanSyncServer(
                 }
             }
         }.start(wait = false)
+        return true
     }
 
     fun stop() {
@@ -121,7 +135,11 @@ class LanDiscovery(
     val found: SharedFlow<Pair<Announcement, String>> = _found
 
     fun start(scope: CoroutineScope) {
-        scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) { runCatching { run() } }
+    }
+
+    private suspend fun run() = kotlinx.coroutines.coroutineScope {
+        run {
             val selector = SelectorManager(Dispatchers.IO)
             val socket: BoundDatagramSocket = aSocket(selector).udp().bind(InetSocketAddress("0.0.0.0", Announcement.DISCOVERY_PORT)) {
                 broadcast = true
@@ -135,7 +153,7 @@ class LanDiscovery(
                     val host = (d.address as? InetSocketAddress)?.hostname ?: continue
                     _found.tryEmit(a to host)
                 }
-            }
+            }.invokeOnCompletion { }
             while (isActive) {
                 val bytes = self.encode()
                 socket.send(

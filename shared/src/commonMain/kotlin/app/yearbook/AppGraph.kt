@@ -132,6 +132,15 @@ class AppGraph(
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 
     /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
+    val gameCatalog: app.yearbook.collector.metadata.GameCatalog by lazy {
+        app.yearbook.collector.metadata.GameCatalog(http, sql, { vault.load(Settings.SECRET_RAWG)?.decodeToString() }, clock::nowMs)
+    }
+
+    /** Каталог MAL: работает с одним Client ID, вход не обязателен. */
+    fun malCatalog(): app.yearbook.collector.mal.MalCatalog? = malProvider()?.let { p ->
+        app.yearbook.collector.mal.MalCatalog(http, p.clientId, tokens(p), sql, clock::nowMs)
+    }
+
     fun malList(): MalListService? = malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
         MalListService(MalWebApi(http, t), ingest, sql) {
             val now = clock.nowMs()

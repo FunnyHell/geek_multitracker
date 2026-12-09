@@ -24,14 +24,15 @@ class SyncCoordinator(
     var lastMessage: String = ""
         private set
 
-    fun startServer() {
+    suspend fun startServer() {
         if (server != null) return
-        server = LanSyncServer(
+        val s = LanSyncServer(
             sessionFactory = graph::syncSession,
             secretFor = ::secretFor,
             onSynced = { report, address -> remember(report, address) },
             onError = { lastMessage = "Входящая синхронизация: ${it.message}" },
-        ).also { it.start(port) }
+        )
+        if (s.start(port)) server = s
     }
 
     fun stopServer() { server?.stop(); server = null }
@@ -42,9 +43,10 @@ class SyncCoordinator(
             .firstOrNull() ?: offer?.secret
 
     /** Ссылка для показа пользователю. Живёт до следующего вызова или успешного сопряжения. */
-    fun createPairingLink(): String? {
+    suspend fun createPairingLink(): String? {
         val host = localAddress() ?: return null
         startServer()
+        if (server == null) error(lastMessage.ifBlank { "Сервер синхронизации не запустился" })
         return PairingOffer.create(graph.identity.deviceId, host, port).also { offer = it }.toUri()
     }
 

@@ -56,6 +56,8 @@ class IpcServer(private val daemon: Daemon, private val token: String) {
                 post("/reload") { daemon.reloadCollectors(); call.respondText("ok") }
                 post("/timers") { daemon.host.updateTray(); call.respondText("ok") }
                 post("/show") { daemon.host.launchUi(); call.respondText("ok") }
+                // Штатный выход (как «Выход» в трее) — нужен установщику обновлений.
+                post("/quit") { call.respondText("ok"); daemon.host.stopTray() }
                 post("/sync") { call.respondText(daemon.sync.syncAll()) }
                 get("/pairing") {
                     val link = daemon.sync.createPairingLink() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable, "Нет сетевого адреса")

@@ -113,10 +113,11 @@ private fun GameDetailPane(vm: AppViewModel, gameId: String) {
     val lifetime = allTime.firstOrNull { it.id == gameId }
     val detail = remember(dashboard, gameId) { vm.gameDetail(gameId) }
     if (detail == null) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(lifetime?.name ?: "", style = MaterialTheme.typography.headlineMedium)
             lifetime?.let { Text(Fmt.hours(it.valueMs), style = NumberStyle); Text("за всё время", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             EmptyHint("В выбранном периоде сессий нет.")
+            GameInfoSection(vm, gameId)
         }
         return
     }
@@ -130,6 +131,7 @@ private fun GameDetailPane(vm: AppViewModel, gameId: String) {
         Text(Fmt.hours(detail.totalMs), style = NumberStyle)
         Text(Fmt.plural(detail.sessions.toLong(), "сессия", "сессии", "сессий") + " за период", color = MaterialTheme.colorScheme.onSurfaceVariant)
         lifetime?.let { Text("За всё время: ${Fmt.hours(it.valueMs)}", style = MaterialTheme.typography.titleMedium) }
+        GameInfoSection(vm, gameId)
         if (detail.byMonth.size > 1) {
             SectionCard("По месяцам") {
                 StackedBarChart(detail.byMonth.map { (k, ms) -> StackedBar(Fmt.monthsShort[k % 100 - 1], listOf(BarSegment(color, ms.toFloat()))) })

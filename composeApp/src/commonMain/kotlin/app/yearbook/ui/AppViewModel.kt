@@ -254,6 +254,30 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         if (updated.status == MalListStatus.COMPLETED && item.status != MalListStatus.COMPLETED) "«${item.title}» завершено"
         else "«${item.title}»: $unit ${updated.progress}${updated.total?.let { " из $it" } ?: ""}"
     }
+    // ---------- Каталог: поиск и карточки ----------
+
+    private fun catalog() = graph.malCatalog() ?: error("Нужен Client ID MyAnimeList — подключите MAL в настройках")
+
+    suspend fun malSearch(kind: MediaKind, query: String): List<app.yearbook.collector.mal.MalSearchHit> =
+        withContext(Dispatchers.Default) { catalog().search(kind, query) }
+
+    suspend fun malDetails(kind: MediaKind, malId: Long): app.yearbook.collector.mal.MalDetails =
+        withContext(Dispatchers.Default) { catalog().details(kind, malId) }
+
+    /** Статус тайтла в моём списке (если он там есть). */
+    fun myListItem(kind: MediaKind, malId: Long): MalListItem? =
+        (if (kind == MediaKind.ANIME) malAnime else malManga).value.firstOrNull { it.malId == malId }
+
+    suspend fun malAddToList(d: app.yearbook.collector.mal.MalDetails, status: MalListStatus): String = withContext(Dispatchers.Default) {
+        val service = graph.malList() ?: error("Чтобы добавлять в список, войдите в MyAnimeList в настройках")
+        service.addToList(d, status)
+        (if (d.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(d.kind)
+        "«${d.title}» добавлено в список"
+    }
+
+    suspend fun gameInfo(gameId: String): app.yearbook.collector.metadata.GameInfo? =
+        withContext(Dispatchers.Default) { graph.gameCatalog.details(gameId) }
+
     fun yearMode() { period.value = PeriodChoice.Year(period.value.period.startDate.year, todayOffset) }
     fun monthMode() {
         val d = period.value.period.startDate
