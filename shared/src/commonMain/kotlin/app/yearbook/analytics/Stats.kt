@@ -144,7 +144,7 @@ object StatsCalculator {
         }.sortedByDescending { it.valueMs }
 
         val streaks = data.habits.groupBy { it.habitId }.map { (id, s) ->
-            val days = s.map { Calendar.localDate(it.interval.start, it.interval.offsetMin).epochDay }.toSortedSet()
+            val days = s.map { Calendar.localDate(it.interval.start, it.interval.offsetMin).epochDay }.sorted().toSet()
             streakOf(id, s.first().name, days, todayEpochDay)
         }.sortedByDescending { it.longestDays }
 

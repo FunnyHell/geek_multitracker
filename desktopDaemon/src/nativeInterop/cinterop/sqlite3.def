@@ -1,0 +1,7 @@
+# Статически вкомпилированный SQLite для Windows: в системе его нет, а native-driver SQLDelight (SQLiter)
+# ссылается на sqlite3_*. libsqlite3.a собирает задача buildSqliteMingwX64 из амальгамации в src/nativeInterop/sqlite.
+# Биндинги не нужны (их даёт SQLiter), поэтому заголовки отфильтрованы целиком.
+package = app.yearbook.daemon.sqlite
+headers = sqlite3.h
+headerFilter = nothing.h
+staticLibraries = libsqlite3.a

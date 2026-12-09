@@ -33,7 +33,8 @@ class GameRecognizer(
         val found = LinkedHashMap<String, Recognition.Game>()
         for (p in snapshot.processes) {
             val r = recognize(p, titlesByPid[p.pid].orEmpty()) as? Recognition.Game ?: continue
-            found.merge(r.stableKey, r) { a, b -> a.copy(pids = a.pids + b.pids) }
+            val prev = found[r.stableKey]
+            found[r.stableKey] = if (prev == null) r else prev.copy(pids = prev.pids + r.pids)
         }
         return found.values.toList()
     }
@@ -89,7 +90,7 @@ object AcfParser {
         val token = Regex("\"((?:[^\"\\\\]|\\\\.)*)\"")
         for (line in text.lineSequence()) {
             val t = token.findAll(line).map { it.groupValues[1] }.toList()
-            if (t.size == 2) values.putIfAbsent(t[0].lowercase(), t[1].replace("\\\\", "\\"))
+            if (t.size == 2) values.getOrPut(t[0].lowercase()) { t[1].replace("\\\\", "\\") }
         }
         return SteamInstall(
             appId = values["appid"]?.toLongOrNull() ?: return null,

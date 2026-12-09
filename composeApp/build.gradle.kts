@@ -67,7 +67,7 @@ compose.desktop {
             packageName = "yearbook-ui"
             packageVersion = "1.0.0"
             description = "Yearbook — персональный трекер активности и итоги года"
-            modules("java.sql", "jdk.unsupported")
+            modules("java.instrument", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
             windows { menuGroup = "Yearbook"; upgradeUuid = "5b6d1a3e-2f7c-4e0a-9a51-7d7c4d8f2b10" }
             linux { packageName = "yearbook-ui" }
         }
