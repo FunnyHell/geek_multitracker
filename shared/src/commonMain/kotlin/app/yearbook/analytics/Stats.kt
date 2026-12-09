@@ -35,6 +35,7 @@ class PeriodStats(
     val topAnime: List<Ranked>,
     val topManga: List<Ranked>,
     val animeGenres: List<Ranked>,
+    val mangaGenres: List<Ranked>,
     val habits: List<Ranked>,
     val streaks: List<HabitStreak>,
     val heatmap: Array<LongArray>,
@@ -132,8 +133,10 @@ object StatsCalculator {
             Ranked(id, r.first().title, r.first().imageUrl, r.sumOf { mangaMs(it) }, r.sumOf { it.deltaChapters })
         }.sortedByDescending { it.valueMs }
         val animeGenreAgg = HashMap<String, Long>()
+        val mangaGenreAgg = HashMap<String, Long>()
         for (r in data.mal) for (g in data.malGenres[r.mediaId].orEmpty()) {
-            animeGenreAgg[g] = (animeGenreAgg[g] ?: 0L) + if (r.kind == "ANIME") animeMs(r) else mangaMs(r)
+            if (r.kind == "ANIME") animeGenreAgg[g] = (animeGenreAgg[g] ?: 0L) + animeMs(r)
+            else mangaGenreAgg[g] = (mangaGenreAgg[g] ?: 0L) + mangaMs(r)
         }
 
         val gameGenreAgg = HashMap<String, Long>()
@@ -170,6 +173,7 @@ object StatsCalculator {
             topAnime = topAnime.take(TOP * 5),
             topManga = topManga.take(TOP * 5),
             animeGenres = animeGenreAgg.toRanked(),
+            mangaGenres = mangaGenreAgg.toRanked(),
             habits = habits,
             streaks = streaks,
             heatmap = Intervals.heatmap(allUnion),

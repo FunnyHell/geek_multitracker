@@ -40,10 +40,23 @@ data class MalEntry(
     val updatedAtMs: Long,
 )
 
+data class MalProgressUpdate(
+    val kind: MediaKind,
+    val malId: Long,
+    val status: MalListStatus? = null,
+    val episodes: Int? = null,
+    val chapters: Int? = null,
+    val volumes: Int? = null,
+    val startDate: String? = null,
+    val finishDate: String? = null,
+)
+
 interface MalApi {
     suspend fun me(): Pair<Long, String>
     suspend fun animeList(): List<MalEntry>
     suspend fun mangaList(): List<MalEntry>
+    /** Записать прогресс в MAL; возвращает новое updated_at. */
+    suspend fun updateProgress(update: MalProgressUpdate): Long = error("Запись в MAL не поддерживается")
 }
 
 /**
@@ -232,5 +245,106 @@ object MalHistory {
             out += Point(at, src.episodes * i / k, src.chapters * i / k, src.volumes * i / k)
         }
         return out
+    }
+}
+
+/** Строка «моего списка» для экранов аниме и манги. */
+data class MalListItem(
+    val mediaId: String,
+    val malId: Long,
+    val kind: MediaKind,
+    val title: String,
+    val imageUrl: String?,
+    val status: MalListStatus,
+    val score: Int,
+    val episodes: Int,
+    val totalEpisodes: Int?,
+    val chapters: Int,
+    val totalChapters: Int?,
+    val volumes: Int,
+    val totalVolumes: Int?,
+    val startDate: String?,
+    val finishDate: String?,
+    val updatedAtMs: Long,
+) {
+    val progress: Int get() = if (kind == MediaKind.ANIME) episodes else chapters
+    val total: Int? get() = if (kind == MediaKind.ANIME) totalEpisodes else totalChapters
+}
+
+/**
+ * Свой список MAL из локальной БД и отметка прогресса из приложения: +1 серия/глава уходит в MAL
+ * (PATCH my_list_status) и сразу записывается локальным наблюдением, так что попадает в статистику.
+ */
+class MalListService(
+    private val api: MalApi,
+    private val ingest: Ingest,
+    private val sql: SqlPort,
+    private val today: () -> String,
+) {
+    fun list(kind: MediaKind): List<MalListItem> = sql.query(
+        """
+        SELECT m.id, m.mal_id, m.kind, m.title, m.image_url, e.status, e.score,
+               e.progress_episodes, m.num_episodes, e.progress_chapters, m.num_chapters, e.progress_volumes, m.num_volumes,
+               e.start_date, e.finish_date, e.mal_updated_at
+        FROM mal_list_entry e JOIN mal_media m ON m.id = e.media_id
+        WHERE e.is_deleted = 0 AND m.kind = ?
+        ORDER BY e.mal_updated_at DESC
+        """.trimIndent(),
+        listOf(kind.name),
+    ) {
+        MalListItem(
+            it.string(0)!!, it.long(1)!!, MediaKind.valueOf(it.string(2)!!), it.string(3)!!, it.string(4),
+            MalListStatus.valueOf(it.string(5)!!), it.long(6)!!.toInt(),
+            it.long(7)!!.toInt(), it.long(8)?.toInt(), it.long(9)!!.toInt(), it.long(10)?.toInt(),
+            it.long(11)!!.toInt(), it.long(12)?.toInt(), it.string(13), it.string(14), it.long(15)!!,
+        )
+    }
+
+    /** +[delta] к сериям (аниме) или главам (манга). Статус и даты подставляются как на сайте MAL. */
+    suspend fun addProgress(item: MalListItem, delta: Int = 1): MalListItem {
+        val total = item.total
+        val next = (item.progress + delta).coerceAtLeast(0).let { if (total != null) it.coerceAtMost(total) else it }
+        val anime = item.kind == MediaKind.ANIME
+        val inProgress = if (anime) MalListStatus.WATCHING else MalListStatus.READING
+        val status = when {
+            total != null && next >= total -> MalListStatus.COMPLETED
+            item.status == MalListStatus.COMPLETED && next < (total ?: Int.MAX_VALUE) -> inProgress
+            item.status == MalListStatus.PLAN_TO_WATCH || item.status == MalListStatus.PLAN_TO_READ -> inProgress
+            else -> item.status
+        }
+        val startDate = item.startDate ?: today().takeIf { next > 0 }
+        val finishDate = if (status == MalListStatus.COMPLETED) item.finishDate ?: today() else item.finishDate
+        val volumes = if (!anime && status == MalListStatus.COMPLETED && item.totalVolumes != null) item.totalVolumes else item.volumes
+        val updatedAt = api.updateProgress(
+            MalProgressUpdate(
+                kind = item.kind, malId = item.malId, status = status.takeIf { it != item.status },
+                episodes = next.takeIf { anime }, chapters = next.takeIf { !anime },
+                volumes = volumes.takeIf { !anime && it != item.volumes },
+                startDate = startDate.takeIf { it != item.startDate }, finishDate = finishDate.takeIf { it != item.finishDate },
+            ),
+        )
+        val updated = item.copy(
+            status = status, episodes = if (anime) next else item.episodes, chapters = if (anime) item.chapters else next,
+            volumes = volumes, startDate = startDate, finishDate = finishDate, updatedAtMs = updatedAt,
+        )
+        val accountId = sql.queryOne("SELECT account_id FROM mal_list_entry WHERE media_id = ? AND is_deleted = 0 LIMIT 1", listOf(item.mediaId)) { it.string(0) }
+            ?: error("Тайтл не найден в локальном списке")
+        val genres = sql.query(
+            "SELECT g.name FROM mal_media_genre l JOIN genre g ON g.id = l.genre_id WHERE l.media_id = ? AND l.is_deleted = 0",
+            listOf(item.mediaId),
+        ) { it.string(0)!! }
+        val media = sql.queryOne(
+            "SELECT title_en, title_ja, media_type, average_episode_sec, start_season FROM mal_media WHERE id = ?", listOf(item.mediaId),
+        ) { listOf(it.string(0), it.string(1), it.string(2), it.long(3)?.toString(), it.string(4)) }!!
+        MalCollector(api, ingest, sql).record(
+            accountId, item.mediaId,
+            MalEntry(
+                item.kind, item.malId, item.title, media[0], media[1], media[2], item.totalEpisodes, item.totalChapters, item.totalVolumes,
+                media[3]?.toInt(), item.imageUrl, media[4], genres, updated.status, item.score,
+                updated.episodes, updated.chapters, updated.volumes, false, updated.startDate, updated.finishDate, updatedAt,
+            ),
+            baseline = false,
+        )
+        return updated
     }
 }

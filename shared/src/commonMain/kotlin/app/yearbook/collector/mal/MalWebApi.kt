@@ -11,7 +11,10 @@ import app.yearbook.net.long
 import app.yearbook.net.str
 import io.ktor.client.HttpClient
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
+import io.ktor.http.HttpMethod
+import io.ktor.http.parameters
 import kotlinx.serialization.json.JsonElement
 
 /** MyAnimeList API v2 (https://myanimelist.net/apiconfig/references/api/v2). */
@@ -31,6 +34,43 @@ class MalWebApi(private val http: HttpClient, private val tokens: TokenManager) 
         "$BASE/users/@me/mangalist?limit=1000&nsfw=true&fields=list_status,num_chapters,num_volumes," +
             "genres,media_type,alternative_titles,main_picture",
     ) { parse(it, MediaKind.MANGA) }
+
+    /**
+     * Обновить свою запись (PATCH my_list_status). Передаются только заданные поля.
+     * Возвращает updated_at из ответа MAL — по нему записывается локальное наблюдение.
+     */
+    override suspend fun updateProgress(update: MalProgressUpdate): Long {
+        val path = if (update.kind == MediaKind.ANIME) "anime" else "manga"
+        val token = tokens.accessToken()
+        val resp = http.submitForm(
+            "$BASE/$path/${update.malId}/my_list_status",
+            parameters {
+                update.status?.let { append("status", wireStatus(it)) }
+                if (update.kind == MediaKind.ANIME) {
+                    update.episodes?.let { append("num_watched_episodes", it.toString()) }
+                } else {
+                    update.chapters?.let { append("num_chapters_read", it.toString()) }
+                    update.volumes?.let { append("num_volumes_read", it.toString()) }
+                }
+                update.startDate?.let { append("start_date", it) }
+                update.finishDate?.let { append("finish_date", it) }
+            },
+        ) {
+            method = HttpMethod.Patch
+            bearerAuth(token)
+        }.jsonOrThrow("MAL")
+        return resp["updated_at"].str?.let { kotlin.time.Instant.parse(it).toEpochMilliseconds() } ?: 0
+    }
+
+    private fun wireStatus(s: MalListStatus) = when (s) {
+        MalListStatus.WATCHING -> "watching"
+        MalListStatus.READING -> "reading"
+        MalListStatus.COMPLETED -> "completed"
+        MalListStatus.ON_HOLD -> "on_hold"
+        MalListStatus.DROPPED -> "dropped"
+        MalListStatus.PLAN_TO_WATCH -> "plan_to_watch"
+        MalListStatus.PLAN_TO_READ -> "plan_to_read"
+    }
 
     private suspend fun paged(first: String, map: (JsonElement) -> MalEntry?): List<MalEntry> {
         val out = ArrayList<MalEntry>()

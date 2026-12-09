@@ -1,5 +1,20 @@
 package app.yearbook.ui.screens
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import app.yearbook.collector.mal.MalListItem
+import app.yearbook.domain.MalListStatus
+import app.yearbook.domain.MediaKind
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -81,50 +96,124 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
 }
 
 @Composable
-fun AnimeScreen(vm: AppViewModel, width: WidthClass) {
-    val dashboard by vm.dashboard.collectAsState()
-    val s = dashboard?.stats
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PeriodBar(vm)
-        if (s == null || (s.animeEpisodes == 0 && s.mangaChapters == 0)) {
-            EmptyHint("Нет прогресса за период. Подключите MyAnimeList в настройках.")
-            return@Column
+fun AnimeScreen(vm: AppViewModel, width: WidthClass) = MalScreen(vm, width, MediaKind.ANIME)
+
+@Composable
+fun MangaScreen(vm: AppViewModel, width: WidthClass) = MalScreen(vm, width, MediaKind.MANGA)
+
+/** Телефон: аниме и манга — один пункт нижней панели с вкладками (иначе панель не помещается). */
+@Composable
+fun AnimeMangaScreen(vm: AppViewModel, width: WidthClass) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        SecondaryTabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Аниме") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Манга") })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column {
-                Text(Fmt.grouped(s.animeEpisodes.toLong()), style = NumberStyle)
-                Text("серий · ≈${Fmt.hours(s.animeEstimatedMs)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Column {
-                Text(Fmt.grouped(s.mangaChapters.toLong()), style = NumberStyle)
-                Text("глав манги · оценка ≈${Fmt.hours(s.mangaEstimatedMs)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (width == WidthClass.COMPACT) {
-            if (s.topAnime.isNotEmpty()) AnimeTop(s.topAnime, Modifier.fillMaxWidth())
-            if (s.topManga.isNotEmpty()) MangaTop(s.topManga, Modifier.fillMaxWidth())
-            if (s.animeGenres.isNotEmpty()) AnimeGenres(s.animeGenres, Modifier.fillMaxWidth())
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (s.topAnime.isNotEmpty()) AnimeTop(s.topAnime, Modifier.weight(1f))
-                if (s.topManga.isNotEmpty()) MangaTop(s.topManga, Modifier.weight(1f))
-            }
-            if (s.animeGenres.isNotEmpty()) AnimeGenres(s.animeGenres, Modifier.fillMaxWidth())
-        }
+        MalScreen(vm, width, if (tab == 0) MediaKind.ANIME else MediaKind.MANGA)
     }
 }
 
 @Composable
-private fun AnimeTop(items: List<Ranked>, modifier: Modifier) = SectionCard("Аниме", modifier) {
-    RankList(items.take(10), CategoryColors.of(ActivityCategory.ANIME)) { Fmt.plural(it.count.toLong(), "серия", "серии", "серий") }
+private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
+    val dashboard by vm.dashboard.collectAsState()
+    val s = dashboard?.stats
+    val anime = kind == MediaKind.ANIME
+    val color = CategoryColors.of(if (anime) ActivityCategory.ANIME else ActivityCategory.MANGA)
+    val items by (if (anime) vm.malAnime else vm.malManga).collectAsState()
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PeriodBar(vm)
+        val count = if (anime) s?.animeEpisodes ?: 0 else s?.mangaChapters ?: 0
+        if (s != null && count > 0) {
+            Column {
+                Text(Fmt.grouped(count.toLong()), style = NumberStyle)
+                Text(
+                    if (anime) "серий · ≈${Fmt.hours(s.animeEstimatedMs)}" else "глав · оценка ≈${Fmt.hours(s.mangaEstimatedMs)}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val top = if (anime) s.topAnime else s.topManga
+            val genres = if (anime) s.animeGenres else s.mangaGenres
+            val topCard = @Composable { m: Modifier ->
+                SectionCard(if (anime) "Больше всего серий" else "Больше всего глав", m) {
+                    RankList(top.take(10), color) {
+                        if (anime) Fmt.plural(it.count.toLong(), "серия", "серии", "серий") else Fmt.plural(it.count.toLong(), "глава", "главы", "глав")
+                    }
+                }
+            }
+            val genreCard = @Composable { m: Modifier -> SectionCard("Жанры", m) { RankList(genres.take(10), color) } }
+            if (width == WidthClass.COMPACT) {
+                if (top.isNotEmpty()) topCard(Modifier.fillMaxWidth())
+                if (genres.isNotEmpty()) genreCard(Modifier.fillMaxWidth())
+            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (top.isNotEmpty()) topCard(Modifier.weight(1f))
+                if (genres.isNotEmpty()) genreCard(Modifier.weight(1f))
+            }
+        } else if (items.isNotEmpty()) {
+            EmptyHint(if (anime) "За этот период серий не отмечено." else "За этот период глав не отмечено.")
+        }
+        if (items.isEmpty()) {
+            EmptyHint("Список пуст. Подключите MyAnimeList в настройках — он подтянется вместе с историей по датам.")
+        } else {
+            MyList(vm, items, kind, color)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+private fun statusName(st: MalListStatus) = when (st) {
+    MalListStatus.WATCHING -> "Смотрю"
+    MalListStatus.READING -> "Читаю"
+    MalListStatus.COMPLETED -> "Завершено"
+    MalListStatus.ON_HOLD -> "Отложено"
+    MalListStatus.DROPPED -> "Брошено"
+    MalListStatus.PLAN_TO_WATCH, MalListStatus.PLAN_TO_READ -> "В планах"
 }
 
 @Composable
-private fun MangaTop(items: List<Ranked>, modifier: Modifier) = SectionCard("Манга", modifier) {
-    RankList(items.take(10), CategoryColors.of(ActivityCategory.MANGA)) { Fmt.plural(it.count.toLong(), "глава", "главы", "глав") }
-}
+private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, color: androidx.compose.ui.graphics.Color) {
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    val inProgress = if (kind == MediaKind.ANIME) MalListStatus.WATCHING else MalListStatus.READING
+    val groups = items.groupBy { statusName(it.status) }
+    val order = listOf(statusName(inProgress), "Отложено", "В планах", "Завершено", "Брошено").filter { it in groups }
+    var selected by rememberSaveable(kind) { mutableStateOf(order.firstOrNull() ?: "") }
+    if (selected !in groups && order.isNotEmpty()) selected = order.first()
 
-@Composable
-private fun AnimeGenres(items: List<Ranked>, modifier: Modifier) = SectionCard("Жанры", modifier) {
-    RankList(items.take(10), CategoryColors.of(ActivityCategory.ANIME))
+    SectionCard("Мой список") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            order.forEach { g -> FilterChip(selected = g == selected, onClick = { selected = g }, label = { Text("$g · ${groups[g]!!.size}") }) }
+        }
+        message?.let { Text(it, color = if (it.startsWith("Ошибка")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
+        val canMark = vm.malConnected
+        groups[selected].orEmpty().forEach { item ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                    val unit = if (kind == MediaKind.ANIME) "сер." else "гл."
+                    Text(
+                        "${item.progress}${item.total?.let { " / $it" } ?: ""} $unit" + (if (item.score > 0) " · ★ ${item.score}" else ""),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    item.total?.takeIf { it > 0 }?.let { total ->
+                        LinearProgressIndicator(
+                            progress = { (item.progress.toFloat() / total).coerceIn(0f, 1f) }, color = color,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
+                    }
+                }
+                if (canMark && item.status != MalListStatus.COMPLETED && item.status != MalListStatus.DROPPED) {
+                    TextButton(enabled = busy == null, onClick = {
+                        busy = item.mediaId
+                        scope.launch {
+                            message = runCatching { vm.malAddProgress(item) }.getOrElse { "Ошибка: ${it.message}" }
+                            busy = null
+                        }
+                    }) { Text(if (busy == item.mediaId) "…" else "+1") }
+                }
+            }
+        }
+        if (!canMark) EmptyHint("Чтобы отмечать серии отсюда, войдите в MyAnimeList в настройках.")
+    }
 }

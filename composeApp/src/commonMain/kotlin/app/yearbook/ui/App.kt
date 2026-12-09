@@ -27,6 +27,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,7 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
+import app.yearbook.ui.screens.AnimeMangaScreen
 import app.yearbook.ui.screens.AnimeScreen
+import app.yearbook.ui.screens.MangaScreen
 import app.yearbook.ui.screens.GamesScreen
 import app.yearbook.ui.screens.HabitsScreen
 import app.yearbook.ui.screens.MusicScreen
@@ -49,6 +52,7 @@ enum class Destination(val title: String, val icon: ImageVector) {
     GAMES("Игры", AppIcons.Games),
     MUSIC("Музыка", AppIcons.Music),
     ANIME("Аниме", AppIcons.Anime),
+    MANGA("Манга", AppIcons.Manga),
     HABITS("Привычки", AppIcons.Habits),
     WRAPPED("Итоги", AppIcons.Wrapped),
     SETTINGS("Настройки", AppIcons.Settings),
@@ -80,7 +84,7 @@ fun YearbookApp(vm: AppViewModel) {
             WidthClass.MEDIUM, WidthClass.EXPANDED -> NavigationSuiteType.NavigationRail
             WidthClass.LARGE -> NavigationSuiteType.NavigationDrawer
         }
-        val items = if (width == WidthClass.COMPACT) Destination.entries.filter { it != Destination.SETTINGS } else Destination.entries
+        val items = if (width == WidthClass.COMPACT) Destination.entries.filter { it != Destination.SETTINGS && it != Destination.MANGA } else Destination.entries
         NavigationSuiteScaffold(
             layoutType = layout,
             navigationSuiteItems = {
@@ -103,7 +107,8 @@ fun YearbookApp(vm: AppViewModel) {
                     Destination.OVERVIEW -> OverviewScreen(vm, width, onOpenSettings = { destination = Destination.SETTINGS })
                     Destination.GAMES -> GamesScreen(vm)
                     Destination.MUSIC -> MusicScreen(vm, width)
-                    Destination.ANIME -> AnimeScreen(vm, width)
+                    Destination.ANIME -> if (width == WidthClass.COMPACT) AnimeMangaScreen(vm, width) else AnimeScreen(vm, width)
+                    Destination.MANGA -> MangaScreen(vm, width)
                     Destination.HABITS -> HabitsScreen(vm)
                     Destination.WRAPPED -> WrappedScreen(vm, width)
                     Destination.SETTINGS -> SettingsScreen(vm)
@@ -117,13 +122,20 @@ fun YearbookApp(vm: AppViewModel) {
 @Composable
 fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (() -> Unit)? = null) {
     val choice by vm.period.collectAsState()
+    val dataStart by vm.dataStart.collectAsState()
+    val canPrev = remember(choice, dataStart) { vm.isAvailable(choice.previous()) }
+    val canNext = remember(choice, dataStart) { vm.isAvailable(choice.next()) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { vm.setPeriod(choice.previous()) }) { Icon(AppIcons.Back, "Предыдущий период") }
+        IconButton(enabled = canPrev, onClick = { vm.setPeriod(choice.previous()) }) {
+            if (canPrev) Icon(AppIcons.Back, "Предыдущий период")
+        }
         Text(choice.label(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         FilterChip(selected = choice is PeriodChoice.Year, onClick = vm::yearMode, label = { Text("Год") })
         Spacer(Modifier.width(6.dp))
         FilterChip(selected = choice is PeriodChoice.Month, onClick = vm::monthMode, label = { Text("Месяц") })
-        IconButton(onClick = { vm.setPeriod(choice.next()) }) { Icon(AppIcons.Next, "Следующий период") }
+        IconButton(enabled = canNext, onClick = { vm.setPeriod(choice.next()) }) {
+            if (canNext) Icon(AppIcons.Next, "Следующий период")
+        }
         // На телефоне «Настройки» не помещаются в нижнюю панель — вход с экрана «Обзор».
         if (onOpenSettings != null) IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, "Настройки") }
     }

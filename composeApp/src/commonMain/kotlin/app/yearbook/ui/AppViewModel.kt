@@ -4,6 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
 import app.yearbook.AppGraph
+import app.yearbook.sql.queryOne
+import app.yearbook.domain.MalListStatus
+import app.yearbook.domain.MediaKind
+import app.yearbook.collector.mal.MalListService
+import app.yearbook.collector.mal.MalListItem
+import app.yearbook.collector.mal.MalEntry
+import app.yearbook.collector.mal.MalApi
 import app.yearbook.Settings
 import app.yearbook.collector.steam.SteamWebApi
 import app.yearbook.collector.steam.SteamIdParser
@@ -64,6 +71,13 @@ interface Platform {
     suspend fun installedApps(): List<InstalledApp> = emptyList()
 }
 
+/** Заглушка API для чтения локального списка (сеть не нужна). */
+private object NoMalApi : MalApi {
+    override suspend fun me() = error("offline")
+    override suspend fun animeList() = emptyList<MalEntry>()
+    override suspend fun mangaList() = emptyList<MalEntry>()
+}
+
 data class InstalledApp(val packageName: String, val label: String, val isGame: Boolean)
 
 data class RuleItem(val id: String, val kind: GameMatchKind, val pattern: String, val title: String?, val titleRegex: String?, val isIgnore: Boolean)
@@ -115,6 +129,10 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     val timers = MutableStateFlow<List<RunningTimer>>(emptyList())
     val habits = MutableStateFlow<List<HabitItem>>(emptyList())
     val now = MutableStateFlow(graph.clock.nowMs())
+    val malAnime = MutableStateFlow<List<MalListItem>>(emptyList())
+    val malManga = MutableStateFlow<List<MalListItem>>(emptyList())
+    /** Самая ранняя активность в БД (UTC ms); null — данных нет. Ограничивает перелистывание периодов. */
+    val dataStart = MutableStateFlow<Long?>(null)
 
     /** Любая синхронизируемая запись меняет change_log — это и есть сигнал «данные изменились». */
     private val dbChanges = graph.database.syncQueries.versionVector().asFlow().map { }.onStart { emit(Unit) }
@@ -129,6 +147,11 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                 timers.value = t
                 platform.onTimersChanged(t)
                 habits.value = withContext(Dispatchers.Default) { loadHabits() }
+                withContext(Dispatchers.Default) {
+                    malAnime.value = loadMal(MediaKind.ANIME)
+                    malManga.value = loadMal(MediaKind.MANGA)
+                    dataStart.value = loadDataStart()
+                }
             }
         }
         viewModelScope.launch {
@@ -143,11 +166,46 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         Dashboard(choice, data, stats, facts, WrappedBuilder.build(choice.label(), stats, facts))
     }
 
-    fun setPeriod(p: PeriodChoice) { period.value = p }
+    fun setPeriod(p: PeriodChoice) { if (isAvailable(p)) period.value = p }
+
+    /** Период не раньше первых данных и не в будущем: пустые годы и месяцы не показываем. */
+    fun isAvailable(p: PeriodChoice): Boolean {
+        if (p.period.start > graph.clock.nowMs()) return false
+        val first = dataStart.value ?: return p.period.start <= graph.clock.nowMs() && p.period.end > graph.clock.nowMs()
+        return p.period.end > first
+    }
+
+    private fun loadDataStart(): Long? = graph.sql.queryOne(
+        """
+        SELECT MIN(t) FROM (
+            SELECT MIN(started_at) AS t FROM activity_session WHERE is_deleted = 0
+            UNION ALL SELECT MIN(started_at) FROM spotify_play WHERE is_deleted = 0
+            UNION ALL SELECT MIN(mal_updated_at) FROM mal_progress_observation WHERE is_deleted = 0 AND is_baseline = 0
+        )
+        """.trimIndent(),
+    ) { it.long(0) }
+
+    private fun loadMal(kind: MediaKind): List<MalListItem> =
+        MalListService(NoMalApi, graph.ingest, graph.sql) { "" }.list(kind)
+
+    val malConnected: Boolean get() = graph.malList() != null
+
+    /** +1 серия/глава: уходит в MAL и сразу появляется в статистике. */
+    suspend fun malAddProgress(item: MalListItem, delta: Int = 1): String = withContext(Dispatchers.Default) {
+        val service = graph.malList() ?: error("Сначала войдите в MyAnimeList в настройках")
+        val updated = service.addProgress(item, delta)
+        (if (item.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(item.kind)
+        val unit = if (item.kind == MediaKind.ANIME) "серия" else "глава"
+        if (updated.status == MalListStatus.COMPLETED && item.status != MalListStatus.COMPLETED) "«${item.title}» завершено"
+        else "«${item.title}»: $unit ${updated.progress}${updated.total?.let { " из $it" } ?: ""}"
+    }
     fun yearMode() { period.value = PeriodChoice.Year(period.value.period.startDate.year, todayOffset) }
     fun monthMode() {
         val d = period.value.period.startDate
-        period.value = PeriodChoice.Month(d.year, if (period.value is PeriodChoice.Year && d.year == today.year) today.month else d.month, todayOffset)
+        var m: PeriodChoice = PeriodChoice.Month(d.year, if (period.value is PeriodChoice.Year && d.year == today.year) today.month else d.month, todayOffset)
+        // Январь года, в котором данные начались позже, пуст — сдвигаемся к первому месяцу с данными.
+        repeat(12) { if (!isAvailable(m) && m.period.end <= graph.clock.nowMs()) m = m.next() }
+        period.value = m
     }
 
     fun gameDetail(id: String): GameDetail? {

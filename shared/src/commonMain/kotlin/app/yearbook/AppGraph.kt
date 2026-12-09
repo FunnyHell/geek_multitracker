@@ -1,5 +1,7 @@
 package app.yearbook
 
+import app.yearbook.core.Calendar
+
 import app.cash.sqldelight.db.SqlDriver
 import app.yearbook.analytics.AnalyticsRepository
 import app.yearbook.auth.CredentialVault
@@ -7,6 +9,7 @@ import app.yearbook.auth.OAuthProvider
 import app.yearbook.auth.TokenManager
 import app.yearbook.collector.ActivityCollector
 import app.yearbook.collector.mal.MalCollector
+import app.yearbook.collector.mal.MalListService
 import app.yearbook.collector.mal.MalWebApi
 import app.yearbook.collector.metadata.GameMetadataSource
 import app.yearbook.collector.metadata.IgdbSource
@@ -127,6 +130,14 @@ class AppGraph(
         (settings[Settings.MAL_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.malClientId)?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
 
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
+
+    /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
+    fun malList(): MalListService? = malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
+        MalListService(MalWebApi(http, t), ingest, sql) {
+            val now = clock.nowMs()
+            Calendar.localDate(now, clock.utcOffsetMinutes(now)).toString()
+        }
+    }
 
     /** Облачные коллекторы, для которых есть настройки и вход. Процессные — платформенные, их добавляет хост. */
     fun cloudCollectors(): List<ActivityCollector> = buildList {

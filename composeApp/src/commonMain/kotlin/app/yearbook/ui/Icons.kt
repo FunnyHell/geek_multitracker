@@ -38,6 +38,12 @@ object AppIcons {
         moveTo(3f, 6f); lineTo(21f, 6f); lineTo(21f, 18f); lineTo(3f, 18f); close()
         moveTo(8f, 21f); lineTo(16f, 21f); moveTo(10f, 9.5f); lineTo(15f, 12f); lineTo(10f, 14.5f); close()
     }
+    /** Раскрытая книга. */
+    val Manga = icon("manga") {
+        moveTo(12f, 6f); lineTo(12f, 20f)
+        moveTo(12f, 6f); curveTo(10f, 4.5f, 6f, 4f, 3f, 5f); lineTo(3f, 19f); curveTo(6f, 18f, 10f, 18.5f, 12f, 20f)
+        moveTo(12f, 6f); curveTo(14f, 4.5f, 18f, 4f, 21f, 5f); lineTo(21f, 19f); curveTo(18f, 18f, 14f, 18.5f, 12f, 20f)
+    }
     val Habits = icon("habits") {
         moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); moveTo(8f, 12f); lineTo(11f, 15f); lineTo(16.5f, 9f)
     }
