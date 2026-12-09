@@ -37,6 +37,10 @@ object AppIcons {
         moveTo(9f, 18f); arcTo(3f, 3f, 0f, true, true, 3f, 18f); arcTo(3f, 3f, 0f, true, true, 9f, 18f)
         moveTo(20f, 16f); arcTo(3f, 3f, 0f, true, true, 14f, 16f); arcTo(3f, 3f, 0f, true, true, 20f, 16f)
     }
+    val Gacha = icon("gacha") {
+        moveTo(12f, 3f); lineTo(14.6f, 8.6f); lineTo(20.5f, 9.3f); lineTo(16.1f, 13.4f); lineTo(17.3f, 19.3f)
+        lineTo(12f, 16.3f); lineTo(6.7f, 19.3f); lineTo(7.9f, 13.4f); lineTo(3.5f, 9.3f); lineTo(9.4f, 8.6f); close()
+    }
     val Movies = icon("movies") {
         moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(4f, 19f); close()
         moveTo(8f, 5f); lineTo(8f, 19f); moveTo(16f, 5f); lineTo(16f, 19f)

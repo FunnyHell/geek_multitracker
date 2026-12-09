@@ -1,0 +1,41 @@
+package app.yearbook.hoyo
+
+import app.yearbook.collector.hoyo.Banner
+import app.yearbook.collector.hoyo.GachaPull
+import app.yearbook.collector.hoyo.GachaStats
+import app.yearbook.collector.hoyo.HoyoGame
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class GachaStatsTest {
+    private fun pulls(vararg five: Pair<Int, String>): List<GachaPull> {
+        val out = mutableListOf<GachaPull>()
+        var n = 0
+        for ((at, name) in five) {
+            while (out.size < at - 1) out += GachaPull("${n++}", Banner.CHARACTER, "Sword", "Weapon", 3, 0)
+            out += GachaPull("${n++}", Banner.CHARACTER, name, "Character", 5, 0)
+        }
+        return out
+    }
+
+    @Test
+    fun pityAndFiftyFifty() {
+        // 1-я пятёрка на 75-й крутке — стандартный Diluc (проигрыш), 2-я через 10 — гарант, 3-я через 80 — выигрыш.
+        val p = pulls(75 to "Diluc", 85 to "Furina", 165 to "Neuvillette") + GachaPull("999", Banner.CHARACTER, "Sword", "Weapon", 3, 0)
+        val s = GachaStats.compute(HoyoGame.GENSHIN, Banner.CHARACTER, p)
+        assertEquals(listOf(80, 10, 75), s.fiveStars.map { it.pity })
+        assertEquals(1, s.won5050)
+        assertEquals(1, s.lost5050)
+        assertEquals(true, s.fiveStars[1].guaranteed)
+        assertEquals(1, s.pity)
+        assertEquals(false, s.nextGuaranteed)
+    }
+
+    @Test
+    fun findsUrlInCache() {
+        val blob = "junk\u0000https://public-operation-hk4e-sg.hoyoverse.com/gacha_info/api/getGachaLog?win_mode=fullscreen&authkey=abc%2B1&lang=ru\u0000more"
+        val url = HoyoGame.findUrl(blob)!!
+        assertEquals(HoyoGame.GENSHIN, HoyoGame.ofUrl(url))
+        assertEquals(true, url.endsWith("lang=ru"))
+    }
+}

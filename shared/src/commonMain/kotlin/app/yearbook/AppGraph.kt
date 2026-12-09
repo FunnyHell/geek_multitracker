@@ -86,6 +86,8 @@ class Settings(private val sql: SqlPort) {
         /** Программы, о которых уже сообщило уведомление. */
         const val NOTIFIED_APPS = "apps.notified"
         const val LANGUAGE = "ui.language"
+        /** Раздел «Крутки» HoYoverse (по умолчанию скрыт). */
+        const val GACHA_ENABLED = "hoyo.gacha"
 
         // Ключи CredentialVault.
         const val SECRET_STEAM_KEY = "steam.apiKey"
@@ -145,6 +147,9 @@ class AppGraph(
     val keys by lazy { app.yearbook.keys.KeyProvider(vault) }
     val tmdb by lazy { app.yearbook.collector.movies.TmdbCatalog(http, metaCache) { keys[app.yearbook.keys.ApiKey.TMDB] } }
     val watchlist by lazy { app.yearbook.collector.movies.WatchList(sql, writer, clock) }
+
+    val gacha by lazy { app.yearbook.collector.hoyo.GachaService(http, sql, writer) }
+    val hoyolab by lazy { app.yearbook.collector.hoyo.HoyoLab(http, vault) }
 
     /** Кэш ответов внешних каталогов (общий для всех страниц). */
     val metaCache by lazy { app.yearbook.collector.metadata.MetaCache(sql, clock::nowMs) }

@@ -62,6 +62,7 @@ fun EntityHost(vm: AppViewModel, width: WidthClass): Boolean {
         is Entity.Artist -> ArtistPage(vm, e.id, width)
         is Entity.Album -> AlbumPage(vm, e.id, width)
         is Entity.Movie -> MoviePage(vm, e, width)
+        Entity.Gacha -> EntityScaffold(vm, "Крутки HoYoverse") { GachaScreen(vm, width) }
         is Entity.Search -> SearchPage(vm, e.query)
     }
     return true

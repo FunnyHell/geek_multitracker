@@ -18,6 +18,8 @@ sealed interface Entity {
     data class Album(val id: String) : Entity
     /** Фильм или сериал TMDB. */
     data class Movie(val tmdbId: Long, val tv: Boolean) : Entity
+    /** Крутки HoYoverse (на телефоне открываются страницей из «Игр»). */
+    data object Gacha : Entity
     /** Страница общего поиска. */
     data class Search(val query: String = "") : Entity
 }

@@ -64,6 +64,7 @@ enum class Destination(val title: String, val icon: ImageVector) {
     ANIME("Аниме", AppIcons.Anime),
     MANGA("Манга", AppIcons.Manga),
     MOVIES("Кино", AppIcons.Movies),
+    GACHA("Крутки", AppIcons.Gacha),
     HABITS("Привычки", AppIcons.Habits),
     WRAPPED("Итоги", AppIcons.Wrapped),
     SETTINGS("Настройки", AppIcons.Settings),
@@ -105,11 +106,13 @@ fun YearbookApp(vm: AppViewModel) {
         }
         // На телефоне пять пунктов: Обзор, Игры, Медиа, Привычки, Итоги; настройки — значком сверху.
         val phone = listOf(Destination.OVERVIEW, Destination.GAMES, Destination.MEDIA, Destination.HABITS, Destination.WRAPPED)
-        val items = if (compact) phone else Destination.entries.filter { it != Destination.MEDIA }
+        val gacha by vm.gachaEnabled.collectAsState()
+        val items = if (compact) phone else Destination.entries.filter { it != Destination.MEDIA && (gacha || it != Destination.GACHA) }
         // Пункт, которого нет в текущей раскладке (окно сузили/расширили), сводим к ближайшему.
         val current = when {
             compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA, Destination.MOVIES) -> Destination.MEDIA
             !compact && destination == Destination.MEDIA -> Destination.MUSIC
+            destination == Destination.GACHA && (compact || !gacha) -> Destination.GAMES
             else -> destination
         }
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -154,6 +157,7 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.ANIME -> AnimeScreen(vm, width)
                                 Destination.MANGA -> MangaScreen(vm, width)
                                 Destination.MOVIES -> app.yearbook.ui.screens.MoviesScreen(vm, width)
+                                Destination.GACHA -> app.yearbook.ui.screens.GachaScreen(vm, width)
                                 Destination.HABITS -> HabitsScreen(vm)
                                 Destination.WRAPPED -> WrappedScreen(vm, width)
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })

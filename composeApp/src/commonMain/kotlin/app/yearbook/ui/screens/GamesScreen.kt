@@ -27,6 +27,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
 import app.yearbook.ui.AdaptiveListDetail
@@ -89,6 +90,8 @@ fun GamesScreen(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else PeriodBar(vm)
+                    val gacha by vm.gachaEnabled.collectAsState()
+                    if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
                     ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти игру", modifier = Modifier.padding(vertical = 4.dp))
                     if (games.isEmpty()) EmptyHint(if (showAllTime) "Игр пока нет. Подключите Steam в настройках." else "За этот период игр не найдено.")
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {

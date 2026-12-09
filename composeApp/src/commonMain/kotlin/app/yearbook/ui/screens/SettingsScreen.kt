@@ -85,6 +85,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         ConnectionsCard(vm)
         AppearanceCard(vm)
         StartupCard(vm)
+        SectionsCard(vm)
 
         SectionCard("Это устройство") {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
@@ -141,6 +142,20 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
 }
 
 /** Автозапуск, что делает крестик окна, уведомления о трее и новых программах. */
+@Composable
+private fun SectionsCard(vm: AppViewModel) {
+    val gacha by vm.gachaEnabled.collectAsState()
+    SectionCard("Дополнительные разделы") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Крутки HoYoverse")
+                EmptyHint("История молитв/прыжков/сигналов Genshin, Star Rail и ZZZ: пити, 50/50, гаранты.")
+            }
+            Switch(gacha, { vm.setGachaEnabled(it) })
+        }
+    }
+}
+
 @Composable
 private fun StartupCard(vm: AppViewModel) {
     var autostart by remember { mutableStateOf(vm.setting(Settings.AUTOSTART)?.toBooleanStrictOrNull() ?: true) }

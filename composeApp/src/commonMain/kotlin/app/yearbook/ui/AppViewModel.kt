@@ -80,6 +80,8 @@ interface Platform {
     val hasTray: Boolean get() = false
     /** Применить настройку автозапуска (её читает демон). */
     fun applyAutostart() = Unit
+    /** ПК: ссылка на историю круток HoYoverse из кэша игры; null — не найдена или платформа не умеет. */
+    suspend fun findGachaUrl(): String? = null
 }
 
 /** Найденное общим поиском. */
@@ -421,6 +423,11 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     fun setting(key: String): String? = graph.settings[key]
     fun saveSetting(key: String, value: String?) = io { graph.settings[key] = value?.trim()?.ifEmpty { null } }
+    val gachaEnabled = MutableStateFlow(graph.settings[Settings.GACHA_ENABLED] == "true")
+    fun setGachaEnabled(enabled: Boolean) {
+        gachaEnabled.value = enabled
+        io { graph.settings[Settings.GACHA_ENABLED] = enabled.toString() }
+    }
     fun setAutostart(enabled: Boolean) = io { graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
     fun saveSecret(key: String, value: String?) = io {
         if (value.isNullOrBlank()) graph.vault.delete(key) else graph.vault.save(key, value.trim().encodeToByteArray())

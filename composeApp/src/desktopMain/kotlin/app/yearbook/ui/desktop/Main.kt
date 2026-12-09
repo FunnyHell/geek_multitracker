@@ -134,6 +134,7 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
     override val hasTray = true
     override fun applyAutostart() { runCatching { daemon.call("POST", "/autostart") } }
+    override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) { GachaUrlFinder.find() }
 
     override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {
         steamRoots().map { File(it, "config/loginusers.vdf") }.firstOrNull { it.isFile }
