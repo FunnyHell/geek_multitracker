@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
 import app.yearbook.AppGraph
+import app.yearbook.analytics.Ranked
 import app.yearbook.sql.queryOne
 import app.yearbook.domain.MalListStatus
 import app.yearbook.domain.MediaKind
@@ -129,6 +130,8 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     val timers = MutableStateFlow<List<RunningTimer>>(emptyList())
     val habits = MutableStateFlow<List<HabitItem>>(emptyList())
     val now = MutableStateFlow(graph.clock.nowMs())
+    /** Игры за всё время: часы Steam (playtime_forever, включая время до установки) или отслеженное, что больше. */
+    val allTimeGames = MutableStateFlow<List<Ranked>>(emptyList())
     val malAnime = MutableStateFlow<List<MalListItem>>(emptyList())
     val malManga = MutableStateFlow<List<MalListItem>>(emptyList())
     /** Самая ранняя активность в БД (UTC ms); null — данных нет. Ограничивает перелистывание периодов. */
@@ -151,6 +154,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                     malAnime.value = loadMal(MediaKind.ANIME)
                     malManga.value = loadMal(MediaKind.MANGA)
                     dataStart.value = loadDataStart()
+                    allTimeGames.value = loadAllTimeGames()
                 }
             }
         }
@@ -174,6 +178,28 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         val first = dataStart.value ?: return p.period.start <= graph.clock.nowMs() && p.period.end > graph.clock.nowMs()
         return p.period.end > first
     }
+
+    private fun loadAllTimeGames(): List<Ranked> = graph.sql.query(
+        """
+        WITH steam AS (
+            SELECT COALESCE(g.merged_into_id, g.id) AS gid, MAX(s.playtime_forever_min) * 60000 AS ms
+            FROM steam_playtime_snapshot s JOIN game g ON g.id = s.game_id
+            WHERE s.is_deleted = 0 GROUP BY s.app_id
+        ), steam_by_game AS (SELECT gid, SUM(ms) AS ms FROM steam GROUP BY gid),
+        tracked AS (
+            SELECT COALESCE(g.merged_into_id, g.id) AS gid, SUM(COALESCE(a.ended_at, ?) - a.started_at) AS ms, COUNT(*) AS n
+            FROM activity_session a JOIN game g ON g.id = a.game_id
+            WHERE a.is_deleted = 0 GROUP BY gid
+        )
+        SELECT g.id, g.title, g.cover_url, MAX(COALESCE(st.ms, 0), COALESCE(t.ms, 0)) AS total, COALESCE(t.n, 0)
+        FROM game g
+        LEFT JOIN steam_by_game st ON st.gid = g.id
+        LEFT JOIN tracked t ON t.gid = g.id
+        WHERE g.is_deleted = 0 AND g.merged_into_id IS NULL AND g.is_hidden = 0 AND total > 0
+        ORDER BY total DESC
+        """.trimIndent(),
+        listOf(graph.clock.nowMs()),
+    ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3)!!, it.long(4)!!.toInt()) }
 
     private fun loadDataStart(): Long? = graph.sql.queryOne(
         """

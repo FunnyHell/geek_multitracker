@@ -1,5 +1,10 @@
 package app.yearbook.ui.screens
 
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import app.yearbook.ui.theme.NumberStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +54,9 @@ fun GamesScreen(vm: AppViewModel) {
     val dashboard by vm.dashboard.collectAsState()
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val scope = rememberCoroutineScope()
-    val games = dashboard?.stats?.topGames.orEmpty()
+    val allTime by vm.allTimeGames.collectAsState()
+    var showAllTime by rememberSaveable { mutableStateOf(false) }
+    val games = if (showAllTime) allTime else dashboard?.stats?.topGames.orEmpty()
     val selected = navigator.currentDestination?.contentKey
 
     AdaptiveListDetail(
@@ -57,13 +64,23 @@ fun GamesScreen(vm: AppViewModel) {
         listPane = {
             AnimatedPane {
                 Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                    PeriodBar(vm)
-                    if (games.isEmpty()) EmptyHint("За этот период игр не найдено.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        FilterChip(selected = !showAllTime, onClick = { showAllTime = false }, label = { Text("За период") })
+                        FilterChip(selected = showAllTime, onClick = { showAllTime = true }, label = { Text("За всё время") })
+                    }
+                    if (showAllTime) {
+                        Text(Fmt.hours(allTime.sumOf { it.valueMs }), style = NumberStyle)
+                        Text(
+                            "${Fmt.plural(allTime.size.toLong(), "игра", "игры", "игр")} · Steam считает и время до установки Yearbook",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else PeriodBar(vm)
+                    if (games.isEmpty()) EmptyHint(if (showAllTime) "Игр пока нет. Подключите Steam в настройках." else "За этот период игр не найдено.")
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(games, key = { it.id }) { g ->
                             ListItem(
                                 headlineContent = { Text(g.name) },
-                                supportingContent = { Text(Fmt.plural(g.count.toLong(), "сессия", "сессии", "сессий")) },
+                                supportingContent = { if (g.count > 0) Text(Fmt.plural(g.count.toLong(), "сессия", "сессии", "сессий")) },
                                 trailingContent = { Text(Fmt.hours(g.valueMs), style = MaterialTheme.typography.labelLarge) },
                                 colors = ListItemDefaults.colors(
                                     containerColor = if (g.id == selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background,
@@ -92,7 +109,17 @@ fun GamesScreen(vm: AppViewModel) {
 @Composable
 private fun GameDetailPane(vm: AppViewModel, gameId: String) {
     val dashboard by vm.dashboard.collectAsState()
-    val detail = remember(dashboard, gameId) { vm.gameDetail(gameId) } ?: return
+    val allTime by vm.allTimeGames.collectAsState()
+    val lifetime = allTime.firstOrNull { it.id == gameId }
+    val detail = remember(dashboard, gameId) { vm.gameDetail(gameId) }
+    if (detail == null) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(lifetime?.name ?: "", style = MaterialTheme.typography.headlineMedium)
+            lifetime?.let { Text(Fmt.hours(it.valueMs), style = NumberStyle); Text("за всё время", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            EmptyHint("В выбранном периоде сессий нет.")
+        }
+        return
+    }
     val soundtrack = dashboard?.stats?.soundtracks?.firstOrNull { it.gameId == gameId }
     val color = CategoryColors.of(ActivityCategory.GAMES)
     Column(
@@ -101,7 +128,8 @@ private fun GameDetailPane(vm: AppViewModel, gameId: String) {
     ) {
         Text(detail.title, style = MaterialTheme.typography.headlineMedium)
         Text(Fmt.hours(detail.totalMs), style = NumberStyle)
-        Text(Fmt.plural(detail.sessions.toLong(), "сессия", "сессии", "сессий"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(Fmt.plural(detail.sessions.toLong(), "сессия", "сессии", "сессий") + " за период", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        lifetime?.let { Text("За всё время: ${Fmt.hours(it.valueMs)}", style = MaterialTheme.typography.titleMedium) }
         if (detail.byMonth.size > 1) {
             SectionCard("По месяцам") {
                 StackedBarChart(detail.byMonth.map { (k, ms) -> StackedBar(Fmt.monthsShort[k % 100 - 1], listOf(BarSegment(color, ms.toFloat()))) })
