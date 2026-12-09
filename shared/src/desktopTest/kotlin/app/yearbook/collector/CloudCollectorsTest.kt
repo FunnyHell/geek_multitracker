@@ -4,6 +4,7 @@ import app.yearbook.analytics.AnalyticsRepository
 import app.yearbook.analytics.StatsCalculator
 import app.yearbook.collector.mal.MalApi
 import app.yearbook.collector.mal.MalCollector
+import app.yearbook.collector.mal.MalHistory
 import app.yearbook.collector.mal.MalEntry
 import app.yearbook.collector.spotify.NowPlaying
 import app.yearbook.collector.spotify.RecentPlay
@@ -120,7 +121,7 @@ class CloudCollectorsTest {
     }
 
     @Test
-    fun malBaselineIsNotCountedButLaterProgressIs() = runBlocking {
+    fun malHistoryIsReconstructedAndLaterProgressCounted() = runBlocking {
         val api = FakeMal(episodes = 10, updated = now - 10 * Calendar.DAY_MS)
         val c = MalCollector(api, ingest, sql)
         c.collect()
@@ -128,9 +129,28 @@ class CloudCollectorsTest {
         api.episodes = 14; api.updated = now
         c.collect()
         c.collect()
-        assertEquals(2L, count("SELECT COUNT(*) FROM mal_progress_observation"))
+        // Базовое наблюдение + одна точка истории (дат нет → день последнего изменения) + новое наблюдение.
+        assertEquals(3L, count("SELECT COUNT(*) FROM mal_progress_observation"))
         val stats = StatsCalculator.compute(AnalyticsRepository(sql) { now }.load(Period.year(2026, 180)))
-        assertEquals(4, stats.animeEpisodes)
+        assertEquals(14, stats.animeEpisodes)
         assertTrue(stats.animeGenres.any { it.name == "Fantasy" })
+    }
+
+    @Test
+    fun malHistorySpreadsProgressBetweenDates() {
+        val until = Calendar.startOfDayUtc(CivilDate(2026, 6, 1), 0)
+        val pts = MalHistory.checkpoints(
+            MalHistory.Source("m", MalListStatus.COMPLETED, 12, 0, 0, "2026-01-01", "2026-01-12", until),
+        ) { 0 }
+        assertEquals(12, pts.size)
+        assertEquals(1, pts.first().episodes)
+        assertEquals(12, pts.last().episodes)
+        assertEquals(CivilDate(2026, 1, 1), Calendar.localDate(pts.first().atMs, 0))
+        assertEquals(CivilDate(2026, 1, 12), Calendar.localDate(pts.last().atMs, 0))
+        assertTrue(pts.zipWithNext().all { (a, b) -> a.atMs < b.atMs } && pts.last().atMs < until)
+        // Частичная дата MAL и прогресс без дат.
+        assertEquals(CivilDate(2025, 3, 1), MalHistory.parseDate("2025-03"))
+        assertEquals(1, MalHistory.checkpoints(MalHistory.Source("m", MalListStatus.WATCHING, 5, 0, 0, null, null, until)) { 0 }.size)
+        assertTrue(MalHistory.checkpoints(MalHistory.Source("m", MalListStatus.PLAN_TO_WATCH, 0, 0, 0, null, null, until)) { 0 }.isEmpty())
     }
 }
