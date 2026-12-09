@@ -128,7 +128,8 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
             Column {
                 Text(Fmt.grouped(count.toLong()), style = NumberStyle)
                 Text(
-                    if (anime) "серий · ≈${Fmt.hours(s.animeEstimatedMs)}" else "глав · оценка ≈${Fmt.hours(s.mangaEstimatedMs)}",
+                    if (anime) "серий · ${Fmt.hours(s.animeEstimatedMs)} по длительности серий из MAL"
+                    else "глав · ≈${Fmt.hours(s.mangaEstimatedMs)} (≈5 мин на главу)",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -137,7 +138,8 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
             val topCard = @Composable { m: Modifier ->
                 SectionCard(if (anime) "Больше всего серий" else "Больше всего глав", m) {
                     RankList(top.take(10), color) {
-                        if (anime) Fmt.plural(it.count.toLong(), "серия", "серии", "серий") else Fmt.plural(it.count.toLong(), "глава", "главы", "глав")
+                        (if (anime) Fmt.plural(it.count.toLong(), "серия", "серии", "серий") else Fmt.plural(it.count.toLong(), "глава", "главы", "глав")) +
+                            " · " + Fmt.hours(it.valueMs)
                     }
                 }
             }
@@ -151,6 +153,13 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
             }
         } else if (items.isNotEmpty()) {
             EmptyHint(if (anime) "За этот период серий не отмечено." else "За этот период глав не отмечено.")
+        }
+        val readers = s?.mangaApps.orEmpty()
+        if (!anime && readers.isNotEmpty()) {
+            SectionCard("В читалках · ${Fmt.hours(readers.sumOf { it.valueMs })}") {
+                EmptyHint("Реальное время в приложениях-читалках (отмечаются в настройках → «Приложения»).")
+                RankList(readers, color)
+            }
         }
         if (items.isEmpty()) {
             EmptyHint("Список пуст. Подключите MyAnimeList в настройках — он подтянется вместе с историей по датам.")
@@ -185,6 +194,12 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             order.forEach { g -> FilterChip(selected = g == selected, onClick = { selected = g }, label = { Text("$g · ${groups[g]!!.size}") }) }
         }
+        val shownItems = groups[selected].orEmpty()
+        Text(
+            (if (kind == MediaKind.ANIME) "Просмотрено: " else "Прочитано: ≈") + Fmt.hours(shownItems.sumOf { it.spentMs }) +
+                " · по всему списку " + Fmt.hours(items.sumOf { it.spentMs }),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         message?.let { Text(it, color = if (it.startsWith("Ошибка")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
         val canMark = vm.malConnected
         groups[selected].orEmpty().forEach { item ->
@@ -193,7 +208,9 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
                     Text(item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
                     val unit = if (kind == MediaKind.ANIME) "сер." else "гл."
                     Text(
-                        "${item.progress}${item.total?.let { " / $it" } ?: ""} $unit" + (if (item.score > 0) " · ★ ${item.score}" else ""),
+                        "${item.progress}${item.total?.let { " / $it" } ?: ""} $unit" +
+                            (if (item.spentMs > 0) " · ${Fmt.hours(item.spentMs)}" else "") +
+                            (if (item.score > 0) " · ★ ${item.score}" else ""),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     item.total?.takeIf { it > 0 }?.let { total ->

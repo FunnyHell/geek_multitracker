@@ -1,5 +1,6 @@
 package app.yearbook.collector.mal
 
+import app.yearbook.analytics.StatsCalculator
 import app.yearbook.collector.ActivityCollector
 import app.yearbook.collector.CollectorKind
 import app.yearbook.collector.HostState
@@ -266,9 +267,15 @@ data class MalListItem(
     val startDate: String?,
     val finishDate: String?,
     val updatedAtMs: Long,
+    /** Длительность серии по данным MAL; null — неизвестна (считаем 24 мин). */
+    val episodeSec: Int? = null,
 ) {
     val progress: Int get() = if (kind == MediaKind.ANIME) episodes else chapters
     val total: Int? get() = if (kind == MediaKind.ANIME) totalEpisodes else totalChapters
+
+    /** Сколько времени ушло на просмотренное/прочитанное: серии × длительность, главы × 5 мин. */
+    val spentMs: Long get() = if (kind == MediaKind.ANIME) episodes * (episodeSec ?: StatsCalculator.DEFAULT_EPISODE_SEC) * 1000L
+        else chapters * StatsCalculator.MANGA_MS_PER_CHAPTER
 }
 
 /**
@@ -285,7 +292,7 @@ class MalListService(
         """
         SELECT m.id, m.mal_id, m.kind, m.title, m.image_url, e.status, e.score,
                e.progress_episodes, m.num_episodes, e.progress_chapters, m.num_chapters, e.progress_volumes, m.num_volumes,
-               e.start_date, e.finish_date, e.mal_updated_at
+               e.start_date, e.finish_date, e.mal_updated_at, m.average_episode_sec
         FROM mal_list_entry e JOIN mal_media m ON m.id = e.media_id
         WHERE e.is_deleted = 0 AND m.kind = ?
         ORDER BY e.mal_updated_at DESC
@@ -296,7 +303,7 @@ class MalListService(
             it.string(0)!!, it.long(1)!!, MediaKind.valueOf(it.string(2)!!), it.string(3)!!, it.string(4),
             MalListStatus.valueOf(it.string(5)!!), it.long(6)!!.toInt(),
             it.long(7)!!.toInt(), it.long(8)?.toInt(), it.long(9)!!.toInt(), it.long(10)?.toInt(),
-            it.long(11)!!.toInt(), it.long(12)?.toInt(), it.string(13), it.string(14), it.long(15)!!,
+            it.long(11)!!.toInt(), it.long(12)?.toInt(), it.string(13), it.string(14), it.long(15)!!, it.long(16)?.toInt(),
         )
     }
 
