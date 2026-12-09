@@ -148,6 +148,50 @@ class WindowsHost : NativeHost {
         }
     }
 
+    override fun notify(title: String, text: String) = Tray.balloon(title, text)
+
+    override fun installedAppNames(): List<String> {
+        val roots = listOf(
+            platform.windows.HKEY_LOCAL_MACHINE to "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            platform.windows.HKEY_LOCAL_MACHINE to "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+            HKEY_CURRENT_USER to "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        )
+        val names = LinkedHashSet<String>()
+        for ((root, path) in roots) memScoped {
+            val key = alloc<platform.windows.HKEYVar>()
+            if (platform.windows.RegOpenKeyExW(root, path, 0u, platform.windows.KEY_READ.convert(), key.ptr) != 0) return@memScoped
+            val sub = allocArray<UShortVar>(256)
+            var i = 0u
+            while (true) {
+                val len = alloc<DWORDVar>().apply { value = 256u }
+                if (platform.windows.RegEnumKeyExW(key.value, i++, sub, len.ptr, null, null, null, null) != 0) break
+                val subName = sub.toKString()
+                val name = regString(key.value, subName, "DisplayName") ?: continue
+                if (regString(key.value, subName, "ParentKeyName") != null) continue
+                if (regDword(key.value, subName, "SystemComponent") == 1u) continue
+                if ((regString(key.value, subName, "InstallLocation") ?: "").contains("steamapps", ignoreCase = true)) continue
+                if (name.startsWith("Microsoft Visual C++") || name.contains("Redistributable")) continue
+                names += name.trim()
+            }
+            platform.windows.RegCloseKey(key.value)
+        }
+        return names.toList()
+    }
+
+    private fun regString(key: platform.windows.HKEY?, sub: String, valueName: String): String? = memScoped {
+        val size = alloc<DWORDVar>().apply { value = 2048u }
+        val buf = allocArray<UShortVar>(1024)
+        val rc = platform.windows.RegGetValueW(key, sub, valueName, platform.windows.RRF_RT_REG_SZ.convert(), null, buf, size.ptr)
+        if (rc == 0) buf.toKString().takeIf { it.isNotBlank() } else null
+    }
+
+    private fun regDword(key: platform.windows.HKEY?, sub: String, valueName: String): UInt? = memScoped {
+        val size = alloc<DWORDVar>().apply { value = 4u }
+        val v = alloc<DWORDVar>()
+        val rc = platform.windows.RegGetValueW(key, sub, valueName, platform.windows.RRF_RT_REG_DWORD.convert(), null, v.ptr, size.ptr)
+        if (rc == 0) v.value else null
+    }
+
     override fun localIpv4(): String? = detectLocalIpv4()
 
     override fun deviceName(): String = memScoped {
@@ -257,6 +301,24 @@ private object Tray {
         h
     }
 
+    /** Всплывающее уведомление (NIF_INFO): в Windows 10/11 становится toast-уведомлением от значка. */
+    fun balloon(title: String, text: String) = memScoped {
+        if (hwnd == null) return@memScoped
+        val nid = alloc<NOTIFYICONDATAW>()
+        nid.cbSize = sizeOf<NOTIFYICONDATAW>().convert()
+        nid.hWnd = hwnd
+        nid.uID = 1u
+        nid.uFlags = platform.windows.NIF_INFO.convert()
+        val t = title.take(63)
+        for (i in t.indices) nid.szInfoTitle[i] = t[i].code.toUShort()
+        nid.szInfoTitle[t.length] = 0u
+        val b = text.take(255)
+        for (i in b.indices) nid.szInfo[i] = b[i].code.toUShort()
+        nid.szInfo[b.length] = 0u
+        nid.dwInfoFlags = platform.windows.NIIF_INFO.convert()
+        Shell_NotifyIconW(NIM_MODIFY.convert(), nid.ptr)
+    }
+
     fun notify(op: UInt) = memScoped {
         val nid = alloc<NOTIFYICONDATAW>()
         nid.cbSize = sizeOf<NOTIFYICONDATAW>().convert()
@@ -295,10 +357,13 @@ private object Tray {
     }
 }
 
+/** WM_USER + 5: щелчок по уведомлению значка. */
+private const val NIN_BALLOONUSERCLICK = 0x405
+
 private fun trayWndProc(hwnd: HWND?, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
     when (msg) {
         Tray.WM_TRAY -> when (lParam.toInt()) {
-            WM_LBUTTONDBLCLK -> Tray.onAction(TrayAction.OPEN)
+            WM_LBUTTONDBLCLK, NIN_BALLOONUSERCLICK -> Tray.onAction(TrayAction.OPEN)
             WM_RBUTTONUP -> Tray.showMenu()
         }
         Tray.WM_REFRESH -> Tray.notify(NIM_MODIFY.convert())

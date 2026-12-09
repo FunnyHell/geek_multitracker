@@ -156,6 +156,7 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })
                             }
                         }
+                        app.yearbook.ui.screens.NewAppsBanner(vm, Modifier.align(Alignment.BottomEnd).padding(16.dp))
                     }
                 }
             }

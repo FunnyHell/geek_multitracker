@@ -17,6 +17,10 @@ interface NativeHost {
     /** Запуск UI-процесса (Compose Desktop) рядом с демоном. */
     fun launchUi()
     fun setAutostart(enabled: Boolean)
+    /** Системное уведомление от значка в трее; щелчок по нему открывает окно. */
+    fun notify(title: String, text: String)
+    /** Названия установленных программ (Windows: ключи Uninstall реестра); пусто — платформа не умеет. */
+    fun installedAppNames(): List<String> = emptyList()
     fun localIpv4(): String?
     fun deviceName(): String
     fun osName(): String

@@ -38,6 +38,7 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             runCatching { c.start(); host.runOnce(c) }
         }
         runCatching { app.sync.syncAll() }
+        runCatching { NewAppsNotifier.check(applicationContext, graph) }
         return Result.success()
     }
 

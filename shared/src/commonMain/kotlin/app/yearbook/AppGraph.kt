@@ -76,6 +76,15 @@ class Settings(private val sql: SqlPort) {
         const val COLLECT_PROCESSES = "collect.processes"
         const val COLLECT_SPOTIFY_WINDOW = "collect.spotifyWindow"
         const val AUTOSTART = "desktop.autostart"
+        /** Закрытие окна: "tray" — демон остаётся в трее (по умолчанию), "exit" — выйти полностью. */
+        const val CLOSE_ACTION = "desktop.close_action"
+        const val NOTIFY_ON_TRAY = "desktop.notify_on_tray"
+        /** Уведомлять о новых установленных программах. */
+        const val NOTIFY_NEW_APPS = "apps.notify_new"
+        /** Названия программ (нижний регистр, по строке), которые пользователь уже видел в Yearbook. */
+        const val KNOWN_APPS = "apps.known"
+        /** Программы, о которых уже сообщило уведомление. */
+        const val NOTIFIED_APPS = "apps.notified"
         const val LANGUAGE = "ui.language"
 
         // Ключи CredentialVault.

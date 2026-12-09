@@ -75,6 +75,10 @@ interface Platform {
     /** Системная цветовая схема (Android 12+ Material You); null — платформа не поддерживает. */
     fun dynamicColors(dark: Boolean): androidx.compose.material3.ColorScheme? = null
     val supportsDynamicColors: Boolean get() = false
+    /** ПК: есть фоновый демон со значком в трее — показывать настройки запуска и закрытия. */
+    val hasTray: Boolean get() = false
+    /** Применить настройку автозапуска (её читает демон). */
+    fun applyAutostart() = Unit
 }
 
 /** Строка сводки «Подключения»: что подключено и когда пришли последние данные. */
@@ -190,6 +194,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         viewModelScope.launch {
             while (isActive) { now.value = graph.clock.nowMs(); delay(1_000) }
         }
+        checkNewApps()
     }
 
     private suspend fun compute(choice: PeriodChoice): Dashboard = withContext(Dispatchers.Default) {
@@ -411,6 +416,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     fun setting(key: String): String? = graph.settings[key]
     fun saveSetting(key: String, value: String?) = io { graph.settings[key] = value?.trim()?.ifEmpty { null } }
+    fun setAutostart(enabled: Boolean) = io { graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
     fun saveSecret(key: String, value: String?) = io {
         if (value.isNullOrBlank()) graph.vault.delete(key) else graph.vault.save(key, value.trim().encodeToByteArray())
         platform.reloadCollectors()
@@ -457,7 +463,32 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         }.toMap()
     }
 
+    /** Программы, появившиеся после прошлого открытия, — для плашки «Новая программа». */
+    val newApps = MutableStateFlow<List<InstalledApp>>(emptyList())
+
+    fun checkNewApps() = io {
+        val apps = platform.installedApps().takeIf { it.isNotEmpty() } ?: return@io
+        val known = graph.settings[Settings.KNOWN_APPS]
+        if (known == null) {
+            // Первый запуск: всё, что уже стоит, считаем знакомым — спрашиваем только о новом.
+            graph.settings[Settings.KNOWN_APPS] = apps.joinToString("\n") { app.yearbook.apps.AppNames.key(it.label) }
+            return@io
+        }
+        val seen = known.lines().toSet()
+        val tracked = graph.sql.query("SELECT package_name FROM tracked_app WHERE is_deleted = 0") { it.string(0)!! }.toSet()
+        newApps.value = apps.filter { app.yearbook.apps.AppNames.key(it.label) !in seen && it.packageName !in tracked }
+    }
+
+    /** Пользователь увидел программы (отметил или отказался) — больше о них не спрашивать. */
+    fun markAppsSeen(apps: List<InstalledApp>) = io {
+        val known = graph.settings[Settings.KNOWN_APPS].orEmpty().lines().filter { it.isNotBlank() }
+        graph.settings[Settings.KNOWN_APPS] = (known + apps.map { app.yearbook.apps.AppNames.key(it.label) }).distinct().joinToString("\n")
+        val gone = apps.map { it.packageName }.toSet()
+        newApps.value = newApps.value.filter { it.packageName !in gone }
+    }
+
     fun assignApp(app: InstalledApp, assignment: AppAssignment) = io {
+        if (newApps.value.any { it.packageName == app.packageName }) markAppsSeen(listOf(app))
         val desktop = app.packageName.startsWith("exe:")
         val id = if (desktop) Ids.v5("desktop-app:${app.packageName.lowercase()}") else Ids.androidApp(app.packageName)
         val gameId = if (assignment == AppAssignment.Game) {

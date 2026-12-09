@@ -10,6 +10,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.yearbook.AppGraph
 import app.yearbook.DeviceProfile
+import app.yearbook.Settings
 import app.yearbook.SystemClock
 import app.yearbook.auth.CredentialVault
 import app.yearbook.collector.CollectorStatus
@@ -131,6 +132,8 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override fun userFunFactsJson(): String? = File(DataDir.path, "equivalents.json").takeIf { it.exists() }?.readText()
     override suspend fun installedApps(): List<app.yearbook.ui.InstalledApp> = withContext(Dispatchers.IO) { InstalledAppsScanner.scan() }
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
+    override val hasTray = true
+    override fun applyAutostart() { runCatching { daemon.call("POST", "/autostart") } }
 
     override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {
         steamRoots().map { File(it, "config/loginusers.vdf") }.firstOrNull { it.isFile }
@@ -158,6 +161,7 @@ fun main() {
     val dataDir = DataDir.path
     // PID окна: демон по нему понимает, что UI уже открыт, и не запускает второй экземпляр.
     File(dataDir, "ui.pid").apply { writeText(ProcessHandle.current().pid().toString()); deleteOnExit() }
+    File(dataDir, "ui.quit").delete()
     val daemon = DaemonClient(dataDir)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     if (!daemon.available) DaemonLauncher.start()
@@ -180,9 +184,29 @@ fun main() {
 
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp))
+        fun close() { runCatching { driver.close() }; exitApplication() }
+        // «Выход» в трее: демон оставляет файл ui.quit — окно закрывается вместе с ним.
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            val signal = File(dataDir, "ui.quit")
+            while (true) {
+                if (signal.exists()) { signal.delete(); close(); break }
+                delay(1_000)
+            }
+        }
         Window(
-            // Закрытие окна завершает UI-процесс целиком — память возвращается ОС; в фоне остаётся демон.
-            onCloseRequest = { driver.close(); exitApplication() },
+            // Закрытие окна завершает UI-процесс целиком — память возвращается ОС. Демон по настройке
+            // остаётся в трее (сбор данных продолжается) или выходит вместе с окном.
+            onCloseRequest = {
+                val toTray = (graph.settings[Settings.CLOSE_ACTION] ?: "tray") == "tray"
+                if (!toTray) {
+                    runCatching { daemon.call("POST", "/quit") }
+                    File(dataDir, "ui.quit").delete()
+                } else if (graph.settings.flag(Settings.NOTIFY_ON_TRAY, default = true)) {
+                    val text = "Yearbook работает в трее\nОтслеживание продолжается. Открыть окно — двойной щелчок по значку. Поведение меняется в Настройках."
+                    runCatching { daemon.call("POST", "/notify", text.toByteArray()) }
+                }
+                close()
+            },
             state = state,
             title = "Yearbook",
             icon = appIcon,

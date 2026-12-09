@@ -43,6 +43,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.Switch
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -81,6 +84,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
 
         ConnectionsCard(vm)
         AppearanceCard(vm)
+        StartupCard(vm)
 
         SectionCard("Это устройство") {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
@@ -125,9 +129,58 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         MetadataCard(vm, secretField = { k, l -> SecretField(vm, k, l) }, settingField = { k, l -> SettingField(vm, k, l) })
 
         AppsCard(vm)
-        if (vm.platform.isDesktop) RulesCard(vm)
+        if (vm.platform.isDesktop) {
+            var advanced by remember { mutableStateOf(false) }
+            TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительное" else "Дополнительно: свои правила распознавания (эмуляторы)") }
+            if (advanced) RulesCard(vm)
+        }
 
         CollectorStatusCard(vm)
+    }
+}
+
+/** Автозапуск, что делает крестик окна, уведомления о трее и новых программах. */
+@Composable
+private fun StartupCard(vm: AppViewModel) {
+    var autostart by remember { mutableStateOf(vm.setting(Settings.AUTOSTART)?.toBooleanStrictOrNull() ?: true) }
+    var closeAction by remember { mutableStateOf(vm.setting(Settings.CLOSE_ACTION) ?: "tray") }
+    var notifyTray by remember { mutableStateOf(vm.setting(Settings.NOTIFY_ON_TRAY)?.toBooleanStrictOrNull() ?: true) }
+    var notifyApps by remember { mutableStateOf(vm.setting(Settings.NOTIFY_NEW_APPS)?.toBooleanStrictOrNull() ?: true) }
+    val tray = vm.platform.hasTray
+    SectionCard(if (tray) "Запуск и закрытие" else "Уведомления") {
+        @Composable
+        fun toggle(text: String, hint: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(text, style = MaterialTheme.typography.bodyLarge)
+                    hint?.let { EmptyHint(it) }
+                }
+                Switch(value, onChange)
+            }
+        }
+        if (tray) {
+            toggle("Запускать вместе с системой", "В трее, без окна: отслеживание игр и музыки идёт сразу после входа в Windows.", autostart) {
+                autostart = it; vm.setAutostart(it)
+            }
+            Text("При закрытии окна", style = MaterialTheme.typography.titleSmall)
+            listOf(
+                "tray" to "Свернуть в трей — сбор данных продолжается",
+                "exit" to "Выйти полностью — отслеживание остановится",
+            ).forEach { (v, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { closeAction = v; vm.saveSetting(Settings.CLOSE_ACTION, v) }) {
+                    RadioButton(closeAction == v, { closeAction = v; vm.saveSetting(Settings.CLOSE_ACTION, v) })
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (closeAction == "tray") toggle("Напоминать, что Yearbook остался в трее", null, notifyTray) {
+                notifyTray = it; vm.saveSetting(Settings.NOTIFY_ON_TRAY, it.toString())
+            }
+        }
+        toggle(
+            "Сообщать о новых программах",
+            "Установили игру или читалку — Yearbook предложит её отслеживать.",
+            notifyApps,
+        ) { notifyApps = it; vm.saveSetting(Settings.NOTIFY_NEW_APPS, it.toString()) }
     }
 }
 

@@ -55,7 +55,8 @@ fun main(args: Array<String>) {
     val token = Random.nextBytes(24).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     val port = runBlocking { daemon.start(token) }
     host.writeFile(lockPath, "${host.currentPid()} $port $token", private = true)
-    if (graph.settings.flag(Settings.AUTOSTART, default = true)) host.setAutostart(true)
+    host.deleteFile("${host.dataDir}/ui.quit")
+    daemon.applyAutostart()
     if (!background) host.launchUi()
 
     host.runTray(daemon::trayState, daemon::onTrayAction)
@@ -86,6 +87,10 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         scope.launch(Dispatchers.IO) {
             delay(30.seconds)
             while (isActive) { runCatching { sync.syncAll() }; delay(15.minutes) }
+        }
+        scope.launch(Dispatchers.IO) {
+            delay(1.minutes)
+            while (isActive) { runCatching { checkNewApps() }; delay(30.minutes) }
         }
         val server = IpcServer(this, token)
         ipc = server
@@ -156,8 +161,35 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
                 scope.launch { if (paused) stopCollectors() else startCollectors(); host.updateTray() }
             }
             TrayAction.STOP_TIMERS -> scope.launch { graph.habits.stopAll(); host.updateTray() }
-            TrayAction.QUIT -> host.stopTray()
+            TrayAction.QUIT -> quit()
         }
+    }
+
+    /** Полный выход: демон и окно. Окно следит за файлом ui.quit и закрывается само (штатно, с закрытием БД). */
+    fun quit() {
+        host.writeFile("${host.dataDir}/ui.quit", "quit")
+        host.stopTray()
+    }
+
+    fun applyAutostart() = host.setAutostart(graph.settings.flag(Settings.AUTOSTART, default = true))
+
+    /**
+     * Новые установленные программы → уведомление. Окно при открытии предложит отметить их (игра / привычка / не отслеживать):
+     * его список «известных» — [Settings.KNOWN_APPS], демон помнит, о чём уже сообщил, в [Settings.NOTIFIED_APPS].
+     */
+    private fun checkNewApps() {
+        val names = host.installedAppNames().takeIf { it.isNotEmpty() } ?: return
+        val notified = graph.settings[Settings.NOTIFIED_APPS]
+        val known = graph.settings[Settings.KNOWN_APPS]
+        if (notified == null && known == null) { graph.settings[Settings.NOTIFIED_APPS] = names.joinToString("\n") { app.yearbook.apps.AppNames.key(it) }; return }
+        val seen = (notified.orEmpty().lines() + known.orEmpty().lines()).toSet()
+        val fresh = names.filter { app.yearbook.apps.AppNames.key(it) !in seen }
+        if (fresh.isEmpty()) return
+        graph.settings[Settings.NOTIFIED_APPS] = (notified.orEmpty().lines() + fresh.map { app.yearbook.apps.AppNames.key(it) }).filter { it.isNotBlank() }.joinToString("\n")
+        if (!graph.settings.flag(Settings.NOTIFY_NEW_APPS, default = true)) return
+        val text = if (fresh.size == 1) "${fresh[0]} — отметить как игру или привычку? Нажмите, чтобы открыть Yearbook."
+        else "${fresh.take(3).joinToString(", ")}${if (fresh.size > 3) " и ещё ${fresh.size - 3}" else ""} — отметить в Yearbook?"
+        host.notify("Новая программа", text)
     }
 
     suspend fun stop() {

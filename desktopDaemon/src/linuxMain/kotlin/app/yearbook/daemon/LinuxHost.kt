@@ -76,6 +76,10 @@ class LinuxHost : NativeHost {
         )
     }
 
+    override fun notify(title: String, text: String) {
+        system("notify-send -a Yearbook ${shQuote(title)} ${shQuote(text)} >/dev/null 2>&1 &")
+    }
+
     override fun localIpv4(): String? = detectLocalIpv4()
 
     override fun deviceName(): String = memScoped {

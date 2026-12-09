@@ -32,7 +32,7 @@ import app.yearbook.ui.InstalledApp
 import app.yearbook.ui.SectionCard
 import kotlinx.coroutines.launch
 
-private fun label(a: AppAssignment, habits: List<HabitItem>) = when (a) {
+internal fun assignmentLabel(a: AppAssignment, habits: List<HabitItem>) = when (a) {
     AppAssignment.None -> "Не отслеживать"
     AppAssignment.Game -> "Игра"
     is AppAssignment.Category -> when (a.category) {
@@ -114,7 +114,7 @@ private fun AppRow(vm: AppViewModel, app: InstalledApp, current: AppAssignment, 
             Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         Box {
-            val text = label(current, habits)
+            val text = assignmentLabel(current, habits)
             if (current == AppAssignment.None) OutlinedButton(onClick = { open = true }) { Text("Отслеживать…") }
             else Button(onClick = { open = true }) { Text(text, maxLines = 1) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -127,7 +127,7 @@ private fun AppRow(vm: AppViewModel, app: InstalledApp, current: AppAssignment, 
                     if (current != AppAssignment.None) add(AppAssignment.None)
                 }
                 options.forEach { o ->
-                    DropdownMenuItem(text = { Text(label(o, habits)) }, onClick = { open = false; vm.assignApp(app, o) })
+                    DropdownMenuItem(text = { Text(assignmentLabel(o, habits)) }, onClick = { open = false; vm.assignApp(app, o) })
                 }
             }
         }
