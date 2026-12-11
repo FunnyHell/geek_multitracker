@@ -87,7 +87,8 @@ compose.desktop {
             appResourcesRootDir.set(daemonResources)
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             packageName = "yearbook-ui"
-            packageVersion = "1.0.0"
+            // CI передаёт версию из тега; MSI/RPM принимают только MAJOR.MINOR.BUILD, поэтому суффикс «-ci.N» отрезается.
+            packageVersion = providers.gradleProperty("yearbook.versionName").orNull?.substringBefore('-') ?: "1.0.0"
             description = "Yearbook - personal activity tracker and year in review" // MSI (WiX) не принимает кириллицу в описании
             modules("java.instrument", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
             windows {
