@@ -29,8 +29,9 @@ android {
         applicationId = "app.yearbook"
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI передаёт номер сборки и версию из тега (-Pyearbook.versionCode=… -Pyearbook.versionName=…).
+        versionCode = providers.gradleProperty("yearbook.versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("yearbook.versionName").orNull ?: "1.0.0"
     }
     val releaseStore = localProps.getProperty("yearbook.signing.storeFile")?.let { rootProject.file(it) }?.takeIf { it.exists() }
     signingConfigs {
