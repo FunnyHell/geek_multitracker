@@ -1,10 +1,10 @@
 package app.yearbook.daemon
 
 import app.yearbook.daemon.dbus.DBusBusType
-import app.yearbook.daemon.dbus.DBusConnection
+import cnames.structs.DBusConnection
 import app.yearbook.daemon.dbus.DBusError
 import app.yearbook.daemon.dbus.DBusHandlerResult
-import app.yearbook.daemon.dbus.DBusMessage
+import cnames.structs.DBusMessage
 import app.yearbook.daemon.dbus.DBusMessageIter
 import app.yearbook.daemon.dbus.DBusObjectPathVTable
 import app.yearbook.daemon.dbus.dbus_bus_get
