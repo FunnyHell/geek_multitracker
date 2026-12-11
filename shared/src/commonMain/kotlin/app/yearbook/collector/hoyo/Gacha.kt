@@ -25,7 +25,10 @@ import kotlinx.serialization.json.Json
 enum class Banner(val title: String, val hardPity: Int) {
     CHARACTER("Персонажи (ивент)", 90), WEAPON("Оружие / конусы / амплификаторы", 80), STANDARD("Стандартный", 90),
     CHRONICLED("Хроники", 90), NOVICE("Новичка", 50), BANGBOO("Банбу", 80),
-    STANDARD_WEAPON("Стандартное оружие", 80), NOVICE_SELECT("Новичка (выбор)", 80),
+    STANDARD_WEAPON("Стандартное оружие", 80), NOVICE_SELECT("Новичка (выбор)", 80), NOVICE_THANKS("Новичка (благодарственный)", 80),
+    VOYAGE_CHARACTER("Новое путешествие: персонажи", 80), VOYAGE_WEAPON("Новое путешествие: оружие", 80),
+    COLLAB_CHARACTER("Коллаборация: персонажи", 80), COLLAB_WEAPON("Коллаборация: оружие", 80),
+    REVERB_CHARACTER("Отголоски: персонажи", 80), REVERB_WEAPON("Отголоски: оружие", 80),
 }
 
 /**
@@ -67,12 +70,14 @@ enum class HoyoGame(
         4,
     ),
 
-    /** Kuro Games: ссылка на историю «Созывов» пишется в Client.log в папке игры; запрос — POST, без страниц. */
+    /** Kuro Games: ссылка на историю «Созывов» пишется в Client.log в папке игры (см. [decodeWuwaLog]); запрос — POST, без страниц. */
     WUWA(
         "Wuthering Waves",
         listOf(
             "1" to Banner.CHARACTER, "2" to Banner.WEAPON, "3" to Banner.STANDARD, "4" to Banner.STANDARD_WEAPON,
-            "5" to Banner.NOVICE, "6" to Banner.NOVICE_SELECT,
+            "5" to Banner.NOVICE, "6" to Banner.NOVICE_SELECT, "7" to Banner.NOVICE_THANKS,
+            "8" to Banner.VOYAGE_CHARACTER, "9" to Banner.VOYAGE_WEAPON, "10" to Banner.COLLAB_CHARACTER, "11" to Banner.COLLAB_WEAPON,
+            "12" to Banner.REVERB_CHARACTER, "13" to Banner.REVERB_WEAPON,
         ),
         "cardPoolType",
         emptyList(),
@@ -85,7 +90,24 @@ enum class HoyoGame(
         GENSHIN -> "камней истока"; STAR_RAIL -> "звёздного нефрита"; ZZZ -> "полихрома"; WUWA -> "астритов"
     }
 
+    /** Жёсткий гарант: у Wuthering Waves — 80 на всех баннерах, кроме баннера новичка. */
+    fun hardPity(banner: Banner): Int = if (this == WUWA && banner != Banner.NOVICE) 80 else banner.hardPity
+
     companion object {
+        /**
+         * Client.log Wuthering Waves зашифрован побайтно: нечётный символ — XOR 0xEF, чётный — XOR 0xA5
+         * (чётность шифробайта обратна чётности символа, поэтому раскодирование однозначно). Старые версии писали открытый текст.
+         */
+        fun decodeWuwaLog(bytes: ByteArray): String {
+            val marker = "aki/gacha/index.html"
+            val plain = CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
+            if (marker in plain) return plain
+            return CharArray(bytes.size) {
+                val b = bytes[it].toInt() and 0xFF
+                (if (b % 2 == 0) b xor 0xEF else b xor 0xA5).toChar()
+            }.concatToString()
+        }
+
         /** Игра по адресу ссылки: hk4e — Genshin, hkrpg — Star Rail, nap — ZZZ. */
         fun ofUrl(url: String): HoyoGame? = when {
             "hk4e" in url -> GENSHIN
@@ -96,9 +118,6 @@ enum class HoyoGame(
         }
 
         private val WUWA_URL = Regex("""https://aki-gm-resources[^\s"'<>\u0000]*?/aki/gacha/index\.html#/record\?[^\s"'<>\u0000]+""")
-
-        /** Игры, историю которых можно импортировать, и почему некоторых нет. */
-        const val UNSUPPORTED = "Reverse: 1999 и Arknights: Endfield пока нет: их ссылку на историю можно получить только перехватом трафика игры или токеном аккаунта (Endfield с версии 1.1 перестал писать её в лог)."
 
         private val URL = Regex("""https://[^\s"'<>\u0000]+?/getGachaLog\?[^\s"'<>\u0000]+""")
 
@@ -146,7 +165,7 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
                     .entries.joinToString("&") { "${it.key}=${it.value}" }
                 val j = Json.parseToJsonElement(http.get("$base?$q").bodyAsText())
                 val ret = j["retcode"].long ?: -1
-                if (ret == -101L) error("Ссылка устарела (живёт ~24 ч) — откройте историю круток в игре и возьмите новую")
+                if (ret == -101L) error("ссылка устарела — откройте историю круток в игре и повторите")
                 if (ret != 0L) error("HoYoverse: ${j["message"].str ?: ret}")
                 val tz = j["data"]["region_time_zone"].long?.toInt()
                 val items = j["data"]["list"].list
@@ -195,8 +214,10 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
         val record = q["record_id"] ?: error("в ссылке нет record_id")
         val api = if (q["svr_area"] == "cn" || "aki-game.com" in url) "https://gmserver-api.aki-game2.com" else "https://gmserver-api.aki-game2.net"
         val game = HoyoGame.WUWA
-        val offsetMin = 8 * 60 // время в ответе — по серверу; точный пояс API не сообщает
+        // Время в ответе — по серверу: Америка UTC−5, Европа UTC+1, остальные UTC+8. Сервер — первая цифра UID.
+        val offsetMin = when (player.firstOrNull()) { '5' -> -5; '6' -> 1; else -> 8 } * 60
         var added = 0
+        var answered = false
         for ((code, banner) in game.banners) {
             onProgress("${game.title}: ${banner.title}…")
             val body = buildJsonObject {
@@ -205,7 +226,12 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
             }.toString()
             val r = http.post("$api/gacha/record/query") { contentType(ContentType.Application.Json); setBody(body) }
             val j = Json.parseToJsonElement(r.bodyAsText())
-            if ((j["code"].long ?: -1) != 0L) error("Kuro Games: ${j["message"].str ?: "ошибка"} — ссылка живёт ~1 ч, откройте историю «Созывов» заново")
+            if ((j["code"].long ?: -1) != 0L) {
+                // Просроченная ссылка отвергается уже на первом баннере; отказ на редком баннере остальным не мешает.
+                if (!answered) error("ссылка устарела — откройте историю «Созывов» в игре и повторите")
+                continue
+            }
+            answered = true
             // Новые сверху → разворачиваем, нумеруем внутри одной секунды.
             val items = j["data"].list.reversed()
             val perSecond = HashMap<String, Int>()
@@ -259,7 +285,11 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
     fun pulls(game: HoyoGame): List<GachaPull> = sql.query(
         "SELECT pull_id, banner_type, item_name, item_type, rarity, pulled_at FROM gacha_pull WHERE game = ? AND is_deleted = 0",
         listOf(game.name),
-    ) { GachaPull(it.string(0)!!, Banner.valueOf(it.string(1)!!), it.string(2)!!, it.string(3)!!, it.long(4)!!.toInt(), it.long(5)!!) }
+    ) { r ->
+        // Баннер из более новой версии приложения (пришёл синхронизацией) пропускаем, а не падаем.
+        Banner.entries.firstOrNull { it.name == r.string(1) }
+            ?.let { GachaPull(r.string(0)!!, it, r.string(2)!!, r.string(3)!!, r.long(4)!!.toInt(), r.long(5)!!) }
+    }.filterNotNull()
         // id круток растут со временем; длина выравнивается, чтобы сравнение строк совпадало с числовым
         .sortedBy { it.id.padStart(24, '0') }
 

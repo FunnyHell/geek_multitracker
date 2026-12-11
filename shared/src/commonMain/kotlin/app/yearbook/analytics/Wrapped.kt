@@ -27,7 +27,7 @@ object WrappedBuilder {
     /** Порядок историй: общий объём → ритм → топы по доменам с вкраплением фактов → «саундтреки» → серии → финал. */
     fun build(periodLabel: String, stats: PeriodStats, facts: List<FunFact>, maxFacts: Int = 4): List<StoryCard> {
         val cards = ArrayList<StoryCard>()
-        val factQueue = ArrayDeque(facts.take(maxFacts))
+        val factQueue = ArrayDeque(facts.distinctBy { it.topic }.take(maxFacts)) // по факту на тему, чтобы не все про музыку
         fun fact() { factQueue.removeFirstOrNull()?.let { cards += StoryCard.Fact(it) } }
 
         cards += StoryCard.Intro(periodLabel, stats.totalTrackedMs, stats.byDay.count { it.value > 0 })

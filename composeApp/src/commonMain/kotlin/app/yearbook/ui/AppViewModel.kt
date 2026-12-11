@@ -80,8 +80,8 @@ interface Platform {
     val hasTray: Boolean get() = false
     /** Применить настройку автозапуска (её читает демон). */
     fun applyAutostart() = Unit
-    /** ПК: ссылка на историю круток HoYoverse из кэша игры; null — не найдена или платформа не умеет. */
-    suspend fun findGachaUrl(): String? = null
+    /** ПК: ссылки на историю круток из файлов установленных игр; пусто — не найдены или платформа не умеет. */
+    suspend fun findGachaUrls(): Map<app.yearbook.collector.hoyo.HoyoGame, String> = emptyMap()
     /** Android: доступ к медиасессиям (YouTube). null — не нужен на этой платформе. */
     val hasMediaAccess: Boolean? get() = null
     fun requestMediaAccess() = Unit
@@ -277,6 +277,25 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         if (updated.status == MalListStatus.COMPLETED && item.status != MalListStatus.COMPLETED) "«${item.title}» завершено"
         else "«${item.title}»: $unit ${updated.progress}${updated.total?.let { " из $it" } ?: ""}"
     }
+    /** Указать число серий/глав сразу (в том числе меньше — исправить ошибку). */
+    suspend fun malSetProgress(item: MalListItem, value: Int): String = withContext(Dispatchers.Default) {
+        val service = graph.malList() ?: error("Сначала войдите в MyAnimeList в настройках")
+        val updated = service.setProgress(item, value)
+        (if (item.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(item.kind)
+        val unit = if (item.kind == MediaKind.ANIME) "серий" else "глав"
+        if (updated.status == MalListStatus.COMPLETED && item.status != MalListStatus.COMPLETED) "«${item.title}» завершено"
+        else "«${item.title}»: $unit ${updated.progress}${updated.total?.let { " из $it" } ?: ""}"
+    }
+
+    /** Меняется после каждой своей оценки — экраны перечитывают оценки. */
+    val ratingsVersion = MutableStateFlow(0)
+
+    /** Своя оценка 1–10 (0 — убрать). Только локально и на свои устройства. */
+    fun rate(kind: app.yearbook.collector.RatedKind, entityId: String, score: Int) {
+        graph.ratings.set(kind, entityId, score)
+        ratingsVersion.value++
+    }
+
     // ---------- Каталог: поиск и карточки ----------
 
     private fun catalog() = graph.malCatalog() ?: error("Нужен Client ID MyAnimeList — подключите MAL в настройках")

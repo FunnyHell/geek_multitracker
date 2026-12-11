@@ -63,8 +63,9 @@ fun EntityHost(vm: AppViewModel, width: WidthClass): Boolean {
         is Entity.Artist -> ArtistPage(vm, e.id, width)
         is Entity.Album -> AlbumPage(vm, e.id, width)
         is Entity.Movie -> MoviePage(vm, e, width)
-        Entity.Gacha -> EntityScaffold(vm, "Крутки HoYoverse") { GachaScreen(vm, width) }
+        Entity.Gacha -> EntityScaffold(vm, "Крутки") { GachaScreen(vm, width) }
         Entity.Deadlock -> EntityScaffold(vm, "Deadlock") { DeadlockScreen(vm, width) }
+        is Entity.DeadlockPlayer -> androidx.compose.runtime.key(e) { EntityScaffold(vm, "Deadlock · игрок") { DeadlockScreen(vm, width, e.accountId) } }
         is Entity.Search -> SearchPage(vm, e.query)
     }
     return true

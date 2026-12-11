@@ -127,7 +127,7 @@ fun TrackPage(vm: AppViewModel, id: String, width: WidthClass) {
         val t = vm.localTrack(id) ?: return@LaunchedEffect
         local = t
         val artist = t.artists.firstOrNull()?.second.orEmpty()
-        info = runCatching { vm.graph.music.track(artist, t.name) }.getOrNull()
+        info = runCatching { vm.graph.music.track(artist, t.name, t.isrc) }.getOrNull()
         lyrics = runCatching { vm.graph.music.lyrics(artist, t.name, t.albumName, (t.durationMs / 1000).toInt()) }.getOrNull()
         loaded = true
     }
@@ -229,7 +229,7 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
     LaunchedEffect(id) {
         val a = vm.localArtist(id) ?: return@LaunchedEffect
         local = a
-        runCatching { vm.graph.music.artist(a.name) }.onSuccess { info = it }.onFailure { error = it.message }
+        runCatching { vm.graph.music.artist(a.name, a.spotifyId, a.isrcs) }.onSuccess { info = it }.onFailure { error = it.message }
     }
     val color = CategoryColors.of(ActivityCategory.MUSIC)
     EntityScaffold(vm, "Исполнитель") {
@@ -286,8 +286,8 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
                 }
             }
             if (a.collaborators.isNotEmpty()) SectionCard("Связи · с кем больше совместных треков") {
-                CollabGraph(vm, a, a.collaborators)
-                EmptyHint("Толщина линии — число совместных треков в вашей истории. Нажмите на исполнителя, чтобы перейти.")
+                CollabGraph(vm, a)
+                EmptyHint("Толщина линии — сколько совместных треков в вашей истории; тонкие дуги — соавторы, записывавшиеся и друг с другом. Наведите на исполнителя, чтобы выделить его связи.")
             }
             if (i != null && i.topTracks.isNotEmpty()) SectionCard("Популярные треки") {
                 i.topTracks.forEachIndexed { n, t ->
@@ -333,44 +333,6 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
     }
 }
 
-/** Радиальный граф: исполнитель в центре, соавторы по кругу, толщина линии — число совместных треков. */
-@Composable
-private fun CollabGraph(vm: AppViewModel, center: LocalArtist, collabs: List<Collab>) {
-    val line = MaterialTheme.colorScheme.primary
-    val maxN = collabs.maxOf { it.tracks }.coerceAtLeast(1)
-    BoxWithConstraints(Modifier.fillMaxWidth().height(340.dp)) {
-        val w = maxWidth; val h = maxHeight
-        val r = minOf(w, h) / 2 - 48.dp
-        Canvas(Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2, size.height / 2)
-            collabs.forEachIndexed { i, a ->
-                val ang = 2 * PI * i / collabs.size - PI / 2
-                val p = Offset(c.x + (r.toPx() * cos(ang)).toFloat(), c.y + (r.toPx() * sin(ang)).toFloat())
-                drawLine(line.copy(alpha = 0.25f + 0.6f * a.tracks / maxN), c, p, strokeWidth = (1.5f + 10f * a.tracks / maxN).dp.toPx())
-            }
-        }
-        @Composable
-        fun Node(name: String, image: String?, x: androidx.compose.ui.unit.Dp, y: androidx.compose.ui.unit.Dp, big: Boolean, label: String?, onClick: (() -> Unit)?) {
-            val size = if (big) 72.dp else 48.dp
-            Column(
-                Modifier.offset(x - 45.dp, y - size / 2).width(90.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Surface(shape = CircleShape, tonalElevation = 2.dp) { RemoteImage(vm, image, name, Modifier.size(size), CircleShape) }
-                Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                label?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-        }
-        Node(center.name, center.imageUrl, w / 2, h / 2, true, null, null)
-        collabs.forEachIndexed { i, a ->
-            val ang = 2 * PI * i / collabs.size - PI / 2
-            Node(
-                a.name, a.imageUrl, w / 2 + r * cos(ang).toFloat(), h / 2 + r * sin(ang).toFloat(), false,
-                Fmt.plural(a.tracks.toLong(), "трек", "трека", "треков"),
-            ) { vm.nav.open(Entity.Artist(a.id)) }
-        }
-    }
-}
 
 // ---------------------------------------------------------------- Альбом
 
@@ -381,7 +343,7 @@ fun AlbumPage(vm: AppViewModel, id: String, width: WidthClass) {
     LaunchedEffect(id) {
         val a = vm.localAlbum(id) ?: return@LaunchedEffect
         local = a
-        info = runCatching { vm.graph.music.album(a.artists.firstOrNull()?.second.orEmpty(), a.name) }.getOrNull()
+        info = runCatching { vm.graph.music.album(a.artists.firstOrNull()?.second.orEmpty(), a.name, isrc = a.isrc) }.getOrNull()
     }
     val color = CategoryColors.of(ActivityCategory.MUSIC)
     EntityScaffold(vm, "Альбом") {

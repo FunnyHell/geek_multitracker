@@ -123,6 +123,7 @@ fun MoviesScreen(vm: AppViewModel, width: WidthClass) {
                 Text(Fmt.hours(s.watchedMs), style = NumberStyle)
                 Text("за просмотром фильмов и сериалов", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            FunFactLine(dashboard?.facts, "watch")
             SectionCard("Что смотрел за период") {
                 RankList(s.topWatched.take(10), color, onOpen = { r ->
                     items?.firstOrNull { it.id == r.id }?.let { vm.nav.open(Entity.Movie(it.tmdbId, it.tv)) }
@@ -174,10 +175,8 @@ private fun WatchRow(vm: AppViewModel, w: WatchItem) {
                 LinearProgressIndicator({ w.episodesWatched.toFloat() / total }, Modifier.fillMaxWidth().padding(top = 4.dp))
             }
         }
-        if (w.tv && w.status != WatchStatus.COMPLETED) {
-            TextButton(onClick = { scope.launch { vm.watchWrite { vm.graph.watchlist.markWatched(w, 1) } } }) {
-                Text("+1 · ${w.episodesWatched}/${w.episodesTotal ?: "?"}")
-            }
+        if (w.tv && w.status != WatchStatus.DROPPED) {
+            ProgressStepper(w.episodesWatched, w.episodesTotal, enabled = true) { n -> scope.launch { vm.watchWrite { vm.graph.watchlist.setEpisodes(w, n) } } }
         }
     }
 }
@@ -292,7 +291,6 @@ private fun MyWatchCard(vm: AppViewModel, m: MovieDetails, mine: WatchItem?, wri
             return@SectionCard
         }
         var statusOpen by remember { mutableStateOf(false) }
-        var scoreOpen by remember { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             androidx.compose.foundation.layout.Box {
                 AssistChip(onClick = { statusOpen = true }, label = { Text(mine.status.title + " ▾") })
@@ -301,14 +299,10 @@ private fun MyWatchCard(vm: AppViewModel, m: MovieDetails, mine: WatchItem?, wri
                     DropdownMenuItem(text = { Text("Убрать из списка") }, onClick = { statusOpen = false; write { list.remove(mine) } })
                 }
             }
-            androidx.compose.foundation.layout.Box {
-                AssistChip(onClick = { scoreOpen = true }, label = { Text(if (mine.score > 0) "★ ${mine.score}" else "Оценить") })
-                DropdownMenu(scoreOpen, { scoreOpen = false }) {
-                    (10 downTo 1).forEach { n -> DropdownMenuItem(text = { Text("★ $n") }, onClick = { scoreOpen = false; write { list.setScore(mine, n) } }) }
-                }
-            }
+            RatingButton(mine.score, { n -> write { list.setScore(mine, n) } })
             if (m.tv) {
-                Button(onClick = { write { list.markWatched(mine, 1) } }) { Text("+1 серия") }
+                Text("Серий:", style = MaterialTheme.typography.bodyMedium)
+                ProgressStepper(mine.episodesWatched, mine.episodesTotal, enabled = true) { n -> write { list.setEpisodes(mine, n) } }
                 m.seasons.firstOrNull { s ->
                     m.seasons.filter { it.number < s.number }.sumOf { it.episodes } >= mine.episodesWatched && s.episodes > 0
                 }?.let { s ->

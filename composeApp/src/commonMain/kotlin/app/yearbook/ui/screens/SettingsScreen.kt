@@ -118,7 +118,7 @@ private fun SectionsCard(vm: AppViewModel) {
     SectionCard("Дополнительные разделы") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Крутки HoYoverse")
+                Text("Крутки")
                 EmptyHint("История молитв/прыжков/сигналов Genshin, Star Rail и ZZZ: пити, 50/50, гаранты.")
             }
             Switch(gacha, { vm.setGachaEnabled(it) })

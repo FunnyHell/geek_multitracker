@@ -46,4 +46,19 @@ class GachaStatsTest {
         assertEquals(HoyoGame.WUWA, HoyoGame.ofUrl(url))
         assertEquals(true, url.endsWith("resources_id=x"))
     }
+
+    @Test
+    fun decodesObfuscatedWuwaLog() {
+        val line = "[2026.12.11-01.12.01:527] \"https://aki-gm-resources-oversea.aki-game.net/aki/gacha/index.html#/record?svr_id=abc&player_id=600&record_id=r1&resources_id=x\"\r\n"
+        val coded = ByteArray(line.length) { i -> line[i].code.let { if (it % 2 == 1) it xor 0xEF else it xor 0xA5 }.toByte() }
+        assertEquals(line, HoyoGame.decodeWuwaLog(coded))
+        assertEquals(line, HoyoGame.decodeWuwaLog(line.encodeToByteArray()), "старый открытый лог не портится")
+        assertEquals(true, HoyoGame.findUrl(HoyoGame.decodeWuwaLog(coded))!!.endsWith("resources_id=x"))
+    }
+
+    @Test
+    fun wuwaPityIsEighty() {
+        assertEquals(80, HoyoGame.WUWA.hardPity(Banner.CHARACTER))
+        assertEquals(90, HoyoGame.GENSHIN.hardPity(Banner.CHARACTER))
+    }
 }

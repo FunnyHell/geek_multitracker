@@ -175,6 +175,15 @@ fun MalDetailsPage(vm: AppViewModel, ref: MalRef, nav: MalNav, width: WidthClass
                         "В моём списке: ${statusName(mine.status).lowercase()} · ${mine.progress}${mine.total?.let { " / $it" } ?: ""}",
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    val rk = if (d.kind == MediaKind.ANIME) app.yearbook.collector.RatedKind.ANIME else app.yearbook.collector.RatedKind.MANGA
+                    val ratings = rememberRatings(vm, rk)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Моя оценка", style = MaterialTheme.typography.bodyMedium)
+                        RatingButton(ratings[mine.mediaId] ?: 0, { vm.rate(rk, mine.mediaId, it) }, fallback = mine.score, fallbackLabel = " MAL")
+                        if (vm.malConnected && mine.status != MalListStatus.DROPPED) ProgressStepper(mine.progress, mine.total, enabled = true) { n ->
+                            scope.launch { message = "…"; message = runCatching { vm.malSetProgress(mine, n) }.getOrElse { "Ошибка: ${it.message}" } }
+                        }
+                    }
                 } else {
                     var open by remember { mutableStateOf(false) }
                     Box {

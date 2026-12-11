@@ -103,6 +103,38 @@ class WatchList(private val sql: SqlPort, private val writer: SyncWriter, privat
         }
     }
 
+    /**
+     * Указать число просмотренных серий: больше — новая отметка на разницу, меньше — снимаются (или урезаются)
+     * последние отметки, чтобы часы в статистике не задвоились.
+     */
+    fun setEpisodes(item: WatchItem, n: Int) {
+        val target = n.coerceAtLeast(0).let { v -> item.episodesTotal?.let { minOf(v, it) } ?: v }
+        if (target > item.episodesWatched) return markWatched(item, target - item.episodesWatched)
+        if (target == item.episodesWatched) return
+        var extra = item.episodesWatched - target
+        val events = sql.query(
+            "SELECT id, episodes, minutes FROM watch_event WHERE item_id = ? AND is_deleted = 0 AND episodes > 0 ORDER BY watched_at DESC", listOf(item.id),
+        ) { Triple(it.string(0)!!, (it.long(1) ?: 0).toInt(), it.long(2) ?: 0) }
+        writer.write {
+            for ((id, eps, min) in events) {
+                if (extra <= 0) break
+                if (eps <= extra) {
+                    softDelete("watch_event", id); extra -= eps
+                } else {
+                    val left = eps - extra
+                    sql.execute("UPDATE watch_event SET episodes = ?, minutes = ?, updated_at = ? WHERE id = ?", listOf(left.toLong(), min * left / eps, stamp.hlc, id))
+                    touched("watch_event", id); extra = 0
+                }
+            }
+            val status = if (item.status == WatchStatus.COMPLETED) WatchStatus.WATCHING else item.status
+            sql.execute(
+                "UPDATE watch_item SET episodes_watched = ?, status = ?, updated_at = ? WHERE id = ?",
+                listOf(target.toLong(), status.name, stamp.hlc, item.id),
+            )
+            touched("watch_item", item.id)
+        }
+    }
+
     /** Отменить последнюю отметку (ошибся кнопкой). */
     fun undoLast(item: WatchItem) {
         val last = sql.query(

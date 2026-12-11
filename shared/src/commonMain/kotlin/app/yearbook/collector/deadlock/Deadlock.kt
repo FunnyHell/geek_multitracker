@@ -17,7 +17,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.math.max
 
-data class DlHero(val id: Int, val name: String, val icon: String?)
+/** [card] — вертикальный портрет героя. Имена — английские, как их называют игроки. */
+data class DlHero(val id: Int, val name: String, val icon: String?, val card: String? = null)
+
+/** Найденный по нику игрок. */
+data class DlPlayer(val accountId: Long, val name: String, val avatar: String?, val recentMatches: Int)
+
+/** Матч, который идёт прямо сейчас (вкладка «Наблюдать» в игре). Команды приведены к номерам трансляции: 2 и 3. */
+data class ActiveMatch(val matchId: Long, val startS: Long, val ranked: Boolean, val souls: Map<Int, Int>, val players: List<LivePlayer>)
 
 data class DlMatch(
     val id: Long, val heroId: Int, val startS: Long, val durationS: Int, val win: Boolean, val ranked: Boolean,
@@ -82,10 +89,26 @@ class Deadlock(private val http: HttpClient, private val cache: MetaCache) {
             Json.parseToJsonElement(r.bodyAsText())
         }
 
-    suspend fun heroes(): Map<Int, DlHero> = json("heroes|ru", MetaCache.WEEK, "/v1/assets/heroes", "language" to "russian").list.mapNotNull {
+    suspend fun heroes(): Map<Int, DlHero> = json("heroes|en", MetaCache.WEEK, "/v1/assets/heroes", "language" to "english").list.mapNotNull {
         val id = it["id"].long?.toInt() ?: return@mapNotNull null
-        id to DlHero(id, it["name"].str.orEmpty(), it["images"]["icon_image_small"].str ?: it["images"]["icon_image_small_webp"].str)
+        id to DlHero(id, it["name"].str.orEmpty(), it["images"]["icon_image_small"].str ?: it["images"]["icon_image_small_webp"].str, it["images"]["icon_hero_card"].str)
     }.toMap()
+
+    /**
+     * Идущие матчи с участием [ids]. Сервис видит только вкладку «Наблюдать» (около 200 матчей),
+     * поэтому пустой ответ не значит, что игрок не в матче. Не кэшируется.
+     */
+    suspend fun active(ids: List<Long>): List<ActiveMatch> {
+        if (ids.isEmpty()) return emptyList()
+        val r = http.get("$base/v1/matches/active") { parameter("account_ids", ids.distinct().joinToString(",")) }
+        if (r.status.value !in 200..299) return emptyList()
+        return Json.parseToJsonElement(r.bodyAsText()).list.mapNotNull(::parseActive)
+    }
+
+    suspend fun search(query: String): List<DlPlayer> =
+        json("search|${query.lowercase()}", MetaCache.DAY, "/v1/players/steam-search", "search_query" to query, "limit" to 10).list.mapNotNull {
+            DlPlayer(it["account_id"].long ?: return@mapNotNull null, it["personaname"].str.orEmpty(), it["avatarmedium"].str, it["matches_played_last_30d"].long?.toInt() ?: 0)
+        }
 
     suspend fun matches(accountId: Long, refresh: Boolean = false): List<DlMatch> {
         val ttl = if (refresh) 0L else 10 * 60_000L
@@ -116,7 +139,7 @@ class Deadlock(private val http: HttpClient, private val cache: MetaCache) {
             }.toMap()
 
     /** Имена и аватары Steam пачкой (до 100 за запрос). */
-    private suspend fun profiles(ids: List<Long>): Map<Long, Pair<String, String?>> {
+    suspend fun profiles(ids: List<Long>): Map<Long, Pair<String, String?>> {
         if (ids.isEmpty()) return emptyMap()
         return ids.distinct().chunked(100).flatMap { chunk ->
             val sorted = chunk.sorted()
@@ -200,6 +223,23 @@ class Deadlock(private val http: HttpClient, private val cache: MetaCache) {
             val tier = TIERS.getOrNull(badge / 10) ?: return null
             val sub = badge % 10
             return if (sub in 1..6) "$tier $sub" else tier
+        }
+
+        fun rankImage(badge: Int?): String? =
+            badge?.takeIf { it / 10 in 1..11 && it % 10 in 1..6 }?.let { "https://api.deadlock-api.com/v1/assets/ranks/${it / 10}/${it % 10}/image" }
+
+        fun profileUrl(accountId: Long) = "https://steamcommunity.com/profiles/${accountId + 76561197960265728L}"
+
+        fun parseActive(it: JsonElement): ActiveMatch? {
+            val id = it["match_id"].long ?: return null
+            return ActiveMatch(
+                id, it["start_time"].long ?: 0, it["match_mode"].long == 4L,
+                mapOf(2 to (it["net_worth_team_0"].long?.toInt() ?: 0), 3 to (it["net_worth_team_1"].long?.toInt() ?: 0)),
+                it["players"].list.mapIndexedNotNull { i, p ->
+                    val account = p["account_id"].long ?: return@mapIndexedNotNull null
+                    LivePlayer(i, account, "", (p["team"].long ?: 0).toInt() + 2, p["hero_id"].long?.toInt() ?: 0, 0, 0, 0, 0, 0)
+                },
+            )
         }
 
         /** Steam: ссылка на профиль, SteamID64 или номер аккаунта (friend code) → номер аккаунта. */

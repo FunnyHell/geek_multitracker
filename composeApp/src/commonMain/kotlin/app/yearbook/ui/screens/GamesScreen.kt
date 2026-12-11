@@ -63,11 +63,13 @@ fun GamesScreen(vm: AppViewModel) {
     val allTime by vm.allTimeGames.collectAsState()
     var showAllTime by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val sorts = remember {
+    val ratings = rememberRatings(vm, app.yearbook.collector.RatedKind.GAME)
+    val sorts = remember(ratings) {
         listOf(
             SortOption<Ranked>("Время", compareByDescending { it.valueMs }),
             SortOption("Название", compareBy { it.name.lowercase() }),
             SortOption("Сессии", compareByDescending { it.count }),
+            SortOption("Оценка", compareByDescending<Ranked> { ratings[it.id] ?: 0 }.thenByDescending { it.valueMs }),
         )
     }
     var sortLabel by rememberSaveable { mutableStateOf(sorts.first().label) }
@@ -104,14 +106,14 @@ fun GamesScreen(vm: AppViewModel) {
                                 },
                             )
                         }
-                        if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки HoYoverse →") }
+                        if (gacha) TextButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Gacha) }) { Text("Крутки →") }
                     }
                     ListControls(query, { query = it }, sorts, sort, { sortLabel = it.label }, placeholder = "Найти игру", modifier = Modifier.padding(vertical = 4.dp))
                     if (games.isEmpty()) EmptyHint(if (showAllTime) "Игр пока нет. Подключите Steam в настройках." else "За этот период игр не найдено.")
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(games, key = { it.id }) { g ->
                             ListItem(
-                                headlineContent = { Text(g.name) },
+                                headlineContent = { Text(g.name + (ratings[g.id]?.let { "  ★ $it" } ?: "")) },
                                 supportingContent = { if (g.count > 0) Text(Fmt.plural(g.count.toLong(), "сессия", "сессии", "сессий")) },
                                 trailingContent = { Text(Fmt.hours(g.valueMs), style = MaterialTheme.typography.labelLarge) },
                                 colors = ListItemDefaults.colors(
@@ -147,6 +149,7 @@ internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
     if (detail == null) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(lifetime?.name ?: "", style = MaterialTheme.typography.headlineMedium)
+            GameRating(vm, gameId)
             lifetime?.let { Text(Fmt.hours(it.valueMs), style = NumberStyle); Text("за всё время", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             EmptyHint("В выбранном периоде сессий нет.")
             DeadlockLink(vm, gameId)
@@ -161,6 +164,7 @@ internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(detail.title, style = MaterialTheme.typography.headlineMedium)
+        GameRating(vm, gameId)
         Text(Fmt.hours(detail.totalMs), style = NumberStyle)
         Text(Fmt.plural(detail.sessions.toLong(), "сессия", "сессии", "сессий") + " за период", color = MaterialTheme.colorScheme.onSurfaceVariant)
         lifetime?.let { Text("За всё время: ${Fmt.hours(it.valueMs)}", style = MaterialTheme.typography.titleMedium) }
@@ -186,6 +190,15 @@ internal fun GameDetailPane(vm: AppViewModel, gameId: String) {
                 RankList(soundtrack.artists, CategoryColors.of(ActivityCategory.MUSIC), onOpen = { vm.nav.open(app.yearbook.ui.Entity.Artist(it.id)) })
             }
         }
+    }
+}
+
+@Composable
+private fun GameRating(vm: AppViewModel, gameId: String) {
+    val ratings = rememberRatings(vm, app.yearbook.collector.RatedKind.GAME)
+    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Моя оценка", style = MaterialTheme.typography.bodyMedium)
+        RatingButton(ratings[gameId] ?: 0, { vm.rate(app.yearbook.collector.RatedKind.GAME, gameId, it) })
     }
 }
 

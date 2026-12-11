@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -31,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.yearbook.collector.hoyo.BannerStats
@@ -52,13 +50,25 @@ import kotlinx.coroutines.withContext
 private val Gold = Color(0xFFE8B04A)
 private val Purple = Color(0xFFA77BF3)
 
-/** Короткая команда PowerShell для друзей без репозитория: то же, что tools/hoyo-gacha-url.ps1. */
-private const val PS_COMMAND =
-    "\$l=gci \"\$env:USERPROFILE\\AppData\\LocalLow\" -r -include output_log.txt,Player.log -ea 0|?{\$_.DirectoryName -match 'Genshin|Star Rail|Zenless|miHoYo|Cognosphere'};" +
-        "\$u=foreach(\$f in \$l){\$m=[regex]::Match((gc -raw \$f.FullName),'([A-Za-z]:[\\\\/][^\\r\\n:]*?_Data)[\\\\/]');if(\$m.Success){" +
-        "gci (Join-Path \$m.Groups[1].Value 'webCaches') -r -filter data_2 -ea 0|sort LastWriteTime|%{\$t=\"\$env:TEMP\\yb2\";cp \$_.FullName \$t -force;" +
-        "[regex]::Matches([IO.File]::ReadAllText(\$t),'https://[^\\s\\x00\"]+?/getGachaLog\\?[^\\s\\x00\"]+')|%{\$_.Value}|?{\$_ -match 'authkey='}}}};" +
-        "if(\$u){\$u[-1]|scb;'OK: ссылка в буфере обмена'}else{'Не найдено: откройте историю круток в игре'}"
+/** Короткие команды PowerShell для другого ПК: то же, что tools/hoyo-gacha-url.ps1 (§ вместо знака доллара). */
+private val PS_HOYO = (
+    "§l=gci \"§env:USERPROFILE\\AppData\\LocalLow\" -r -include output_log.txt,Player.log -ea 0|?{§_.DirectoryName -match 'Genshin|Star Rail|Zenless|miHoYo|Cognosphere'};" +
+        "§u=foreach(§f in §l){§m=[regex]::Match((gc -raw §f.FullName),'([A-Za-z]:[\\\\/][^\\r\\n:]*?_Data)[\\\\/]');if(§m.Success){" +
+        "gci (Join-Path §m.Groups[1].Value 'webCaches') -r -filter data_2 -ea 0|sort LastWriteTime|%{§t=\"§env:TEMP\\yb2\";cp §_.FullName §t -force;" +
+        "[regex]::Matches([IO.File]::ReadAllText(§t),'https://[^\\s\\x00\"]+?/getGachaLog\\?[^\\s\\x00\"]+')|%{§_.Value}|?{§_ -match 'authkey='}}}};" +
+        "if(§u){@(§u)[-1]|scb;'OK: ссылка в буфере обмена'}else{'Не найдено: откройте историю круток в игре'}"
+    ).replace('§', '$')
+
+/** Client.log Wuthering Waves закодирован (HoyoGame.decodeWuwaLog): ищем закодированное начало ссылки и раскодируем только её. */
+private val PS_WUWA = (
+    "§d=gp 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ea 0|" +
+        "?{§_.DisplayName -like '*Wuthering Waves*'}|%{§_.InstallLocation;§_.InstallPath}|?{§_};" +
+        "§e=[Text.Encoding]::GetEncoding(28591);§p=-join('https://aki-gm-resources'.ToCharArray()|%{[char]([int]§_ -bxor §(if([int]§_%2){0xEF}else{0xA5}))});§u='';" +
+        "if(§d){foreach(§f in gci §d -r -filter Client*.log -ea 0|sort LastWriteTime -desc){§t=\"§env:TEMP\\yb2\";cp §f.FullName §t -force;§s=§e.GetString([IO.File]::ReadAllBytes(§t));" +
+        "§i=§s.LastIndexOf(§p,[StringComparison]::Ordinal);if(§i -ge 0){§x=-join(§s.Substring(§i,[Math]::Min(900,§s.Length-§i)).ToCharArray()|" +
+        "%{[char]([int]§_ -bxor §(if([int]§_%2){0xA5}else{0xEF}))});§u=[regex]::Match(§x,'^[^\\s\"]+').Value;break}}};" +
+        "if(§u){§u|scb;'OK: ссылка в буфере обмена'}else{'Не найдено: откройте историю созывов в игре'}"
+    ).replace('§', '$')
 
 @Composable
 fun GachaScreen(vm: AppViewModel, width: WidthClass) {
@@ -96,7 +106,7 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
                 }
             }
         }
-        HoyoLabCard(vm)
+        if (games.any { it != HoyoGame.WUWA } || vm.graph.hoyolab.configured) HoyoLabCard(vm)
     }
 }
 
@@ -106,39 +116,35 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var help by remember { mutableStateOf(false) }
-    fun run(link: String) {
+    var manual by remember { mutableStateOf(!vm.platform.isDesktop) }
+    suspend fun import(link: String, game: HoyoGame?): String = runCatching { vm.graph.gacha.import(link) { status = it } }
+        .fold({ "${it.game.title}: " + if (it.added > 0) "+${it.added}" else "новых нет" }, { (game?.let { g -> "${g.title}: " } ?: "Ошибка: ") + it.message })
+    fun launch(block: suspend () -> String) {
         busy = true
-        scope.launch {
-            status = runCatching { vm.graph.gacha.import(link) { status = it } }
-                .fold({ "${it.game.title}, UID ${it.uid}: новых круток ${it.added}" }, { "Ошибка: ${it.message}" })
-            busy = false
-            onImported()
-        }
+        scope.launch { status = block(); busy = false; onImported() }
     }
-    SectionCard("Импорт истории круток") {
-        EmptyHint("Поддерживаются: " + HoyoGame.entries.joinToString(", ") { it.title } + ". " + HoyoGame.UNSUPPORTED)
-        EmptyHint("Откройте в игре историю круток — после этого ссылка на неё действует около суток. HoYoverse отдаёт только последние 6 месяцев, поэтому импортируйте хотя бы раз в полгода: старое сохраняется здесь.")
+    SectionCard("Импорт") {
+        EmptyHint("Откройте историю круток в игре, затем нажмите «Импортировать».")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (vm.platform.isDesktop) Button(enabled = !busy, onClick = {
-                scope.launch {
-                    val found = vm.platform.findGachaUrl()
-                    if (found == null) status = "Ссылка не найдена: откройте историю круток в игре на этом ПК и нажмите ещё раз." else run(found)
+                launch {
+                    val found = vm.platform.findGachaUrls()
+                    // Каждая игра — отдельно: просроченная ссылка одной не мешает остальным.
+                    if (found.isEmpty()) "Ошибка: ссылка не найдена — откройте историю круток в игре" else found.map { (g, link) -> import(link, g) }.joinToString("\n")
                 }
-            }) { Text("Найти на этом ПК и импортировать") }
-            TextButton(onClick = { help = !help }) { Text(if (help) "Скрыть инструкцию" else "Другой ПК / телефон") }
+            }) { Text("Импортировать") }
+            TextButton(onClick = { manual = !manual }) { Text(if (manual) "Скрыть" else "С другого ПК") }
         }
-        if (help) {
-            Step(1, "На ПК с игрой откройте историю круток в игре")
-            Step(2, "Откройте PowerShell (Win+X → Терминал) и вставьте команду — она найдёт ссылку в кэше игры и положит в буфер")
-            SelectionContainer { Text(PS_COMMAND, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-            TextButton(onClick = { vm.platform.copyToClipboard(PS_COMMAND); status = "Команда скопирована" }) { Text("Скопировать команду") }
-            EmptyHint("Команда только читает файлы игры на этом ПК и ничего не скачивает. Полная версия с комментариями — tools/hoyo-gacha-url.ps1.")
-            Step(3, "Вставьте ссылку сюда. Android: ссылка из игры есть только в её внутреннем браузере — проще взять с ПК.")
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(url, { url = it }, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("https://…getGachaLog?…authkey=…") })
-            Button(enabled = !busy && url.isNotBlank(), onClick = { run(url) }) { Text("Импорт") }
+        if (manual) {
+            EmptyHint("На ПК с игрой вставьте команду в PowerShell — она скопирует ссылку, вставьте её сюда.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.platform.copyToClipboard(PS_HOYO); status = "Команда скопирована" }) { Text("Команда: HoYoverse") }
+                OutlinedButton(onClick = { vm.platform.copyToClipboard(PS_WUWA); status = "Команда скопирована" }) { Text("Команда: Wuthering Waves") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                OutlinedTextField(url, { url = it }, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("https://…") })
+                Button(enabled = !busy && url.isNotBlank(), onClick = { launch { import(url, null) } }) { Text("Импорт") }
+            }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         StatusMessage(status)
@@ -151,7 +157,7 @@ private fun BannerCard(vm: AppViewModel, game: HoyoGame, s: BannerStats) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
                 Text("${s.pity}", style = MaterialTheme.typography.headlineMedium, color = Gold)
-                Text("пити из ${s.banner.hardPity}", style = MaterialTheme.typography.bodySmall)
+                Text("пити из ${game.hardPity(s.banner)}", style = MaterialTheme.typography.bodySmall)
             }
             Column {
                 Text("${s.pity4}", style = MaterialTheme.typography.headlineMedium, color = Purple)
@@ -162,7 +168,7 @@ private fun BannerCard(vm: AppViewModel, game: HoyoGame, s: BannerStats) {
                 Text("всего", style = MaterialTheme.typography.bodySmall)
             }
         }
-        LinearProgressIndicator({ s.pity.toFloat() / s.banner.hardPity }, Modifier.fillMaxWidth(), color = Gold)
+        LinearProgressIndicator({ s.pity.toFloat() / game.hardPity(s.banner) }, Modifier.fillMaxWidth(), color = Gold)
         Facts(
             listOfNotNull(
                 "${if (game == HoyoGame.ZZZ) "S" else "5★"} получено" to "${s.fiveStars.size}",
@@ -184,7 +190,7 @@ private fun BannerCard(vm: AppViewModel, game: HoyoGame, s: BannerStats) {
                         else -> ""
                     } + "${f.pity} · " + Fmt.date(Calendar.localDate(f.at, vm.graph.clock.utcOffsetMinutes(f.at))),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (f.pity >= 75) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (f.pity >= game.hardPity(s.banner) * 5 / 6) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -201,8 +207,8 @@ private fun HoyoLabCard(vm: AppViewModel) {
         if (version > 0) kotlinx.coroutines.delay(500) // сохранение cookie идёт в фоне
         if (vm.graph.hoyolab.configured) runCatching { vm.graph.hoyolab.records() }.onSuccess { records = it; error = null }.onFailure { error = it.message }
     }
-    SectionCard("HoYoLAB (необязательно)") {
-        EmptyHint("Дни активности, достижения, сундуки и уровень по всем играм. Часов в игре HoYoverse нигде не отдаёт — время считает трекер процессов.")
+    SectionCard("HoYoLAB") {
+        if (!vm.graph.hoyolab.configured) EmptyHint("Дни активности, достижения и уровень по играм HoYoverse.")
         records?.forEach { r ->
             Text("${r.game} · ${r.nickname} · ур. ${r.level} · ${r.region}", style = MaterialTheme.typography.titleSmall)
             Facts(r.stats)
@@ -215,7 +221,7 @@ private fun HoyoLabCard(vm: AppViewModel) {
         Step(1, "Войдите на hoyolab.com в браузере")
         Step(2, "F12 → вкладка Application (Chrome/Edge) или Storage (Firefox) → Cookies → https://www.hoyolab.com")
         Step(3, "Скопируйте значения ltoken_v2 и ltuid_v2 и вставьте ниже")
-        EmptyHint("Эти cookie дают доступ к вашему аккаунту HoYoLAB: храните их только здесь (они сохраняются в защищённом хранилище системы) и никому не пересылайте. Выход из аккаунта на сайте делает их недействительными.")
+        EmptyHint("Cookie дают доступ к аккаунту — никому их не пересылайте. Здесь они лежат в защищённом хранилище.")
         var token by remember { mutableStateOf("") }
         var uid by remember { mutableStateOf("") }
         OutlinedTextField(token, { token = it }, label = { Text("ltoken_v2") }, singleLine = true, modifier = Modifier.fillMaxWidth())

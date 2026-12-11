@@ -1,0 +1,14 @@
+import kotlin.Boolean;
+
+-- Синхронизируемая. Своя оценка 1–10 (аниме, манга, игры): хранится у себя, в MAL не уходит. id = UUIDv5("rating:<kind>:<entity_id>").
+CREATE TABLE user_rating (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    entity_kind TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    UNIQUE (entity_kind, entity_id)
+);

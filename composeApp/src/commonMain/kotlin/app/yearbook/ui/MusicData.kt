@@ -10,6 +10,7 @@ data class LocalTrack(
     val id: String, val name: String, val spotifyId: String, val albumId: String?, val albumName: String?, val albumImage: String?,
     val albumType: String?, val releaseDate: String?, val durationMs: Long, val explicit: Boolean,
     val artists: List<Pair<String, String>>, val plays: Int, val totalMs: Long, val firstPlayed: Long?, val lastPlayed: Long?,
+    val isrc: String? = null,
 )
 
 /** Соавтор: сколько совместных треков в вашей истории прослушиваний. */
@@ -18,11 +19,15 @@ data class Collab(val id: String, val name: String, val imageUrl: String?, val t
 data class LocalArtist(
     val id: String, val name: String, val imageUrl: String?, val spotifyId: String, val genres: List<String>,
     val plays: Int, val totalMs: Long, val firstPlayed: Long?, val topTracks: List<Ranked>, val albums: List<Ranked>, val collaborators: List<Collab>,
+    /** ISRC своих треков исполнителя — по ним он точно находится в каталогах. */
+    val isrcs: List<String> = emptyList(),
+    /** Совместные треки соавторов между собой: (id, id, сколько). */
+    val links: List<Triple<String, String, Int>> = emptyList(),
 )
 
 data class LocalAlbum(
     val id: String, val name: String, val imageUrl: String?, val spotifyId: String, val type: String?, val releaseDate: String?,
-    val artists: List<Pair<String, String>>, val tracks: List<Ranked>,
+    val artists: List<Pair<String, String>>, val tracks: List<Ranked>, val isrc: String? = null,
 )
 
 private const val PLAYS = "spotify_play p WHERE p.is_deleted = 0"
@@ -34,7 +39,7 @@ suspend fun AppViewModel.localTrack(id: String): LocalTrack? = withContext(Dispa
     ) { it.string(0)!! to it.string(1)!! }
     graph.sql.queryOne(
         """
-        SELECT t.name, t.spotify_id, t.album_id, al.name, al.image_url, al.album_type, al.release_date, t.duration_ms, t.is_explicit,
+        SELECT t.name, t.spotify_id, t.album_id, al.name, al.image_url, al.album_type, al.release_date, t.duration_ms, t.is_explicit, t.isrc,
                (SELECT COUNT(*) FROM $PLAYS AND p.track_id = t.id), (SELECT COALESCE(SUM(ms_played), 0) FROM $PLAYS AND p.track_id = t.id),
                (SELECT MIN(started_at) FROM $PLAYS AND p.track_id = t.id), (SELECT MAX(started_at) FROM $PLAYS AND p.track_id = t.id)
         FROM track t LEFT JOIN album al ON al.id = t.album_id WHERE t.id = ?
@@ -43,7 +48,7 @@ suspend fun AppViewModel.localTrack(id: String): LocalTrack? = withContext(Dispa
     ) {
         LocalTrack(
             id, it.string(0)!!, it.string(1)!!, it.string(2), it.string(3), it.string(4), it.string(5), it.string(6), it.long(7) ?: 0,
-            (it.long(8) ?: 0) != 0L, artists, (it.long(9) ?: 0).toInt(), it.long(10) ?: 0, it.long(11), it.long(12),
+            (it.long(8) ?: 0) != 0L, artists, (it.long(10) ?: 0).toInt(), it.long(11) ?: 0, it.long(12), it.long(13), it.string(9),
         )
     }
 }
@@ -80,6 +85,27 @@ suspend fun AppViewModel.localArtist(id: String): LocalArtist? = withContext(Dis
         """.trimIndent(),
         listOf(id),
     ) { Collab(it.string(0)!!, it.string(1)!!, it.string(2), (it.long(3) ?: 0).toInt()) }
+    // Свои треки исполнителя (сначала где он основной), чтобы найти его в каталогах по ISRC.
+    val isrcs = graph.sql.query(
+        """
+        SELECT t.isrc FROM track_artist ta JOIN track t ON t.id = ta.track_id
+        WHERE ta.artist_id = ? AND ta.is_deleted = 0 AND t.isrc IS NOT NULL
+        ORDER BY ta.position = 0 DESC, (SELECT COUNT(*) FROM spotify_play p WHERE p.track_id = t.id AND p.is_deleted = 0) DESC LIMIT 4
+        """.trimIndent(),
+        listOf(id),
+    ) { it.string(0)!! }
+    val ids = collabs.map { it.id }
+    val links = if (ids.size < 2) emptyList() else {
+        val q = ids.joinToString(",") { "?" }
+        graph.sql.query(
+            """
+            SELECT x.artist_id, y.artist_id, COUNT(DISTINCT x.track_id) FROM track_artist x
+            JOIN track_artist y ON y.track_id = x.track_id AND y.artist_id > x.artist_id AND y.is_deleted = 0
+            WHERE x.is_deleted = 0 AND x.artist_id IN ($q) AND y.artist_id IN ($q) GROUP BY x.artist_id, y.artist_id
+            """.trimIndent(),
+            ids + ids,
+        ) { Triple(it.string(0)!!, it.string(1)!!, (it.long(2) ?: 0).toInt()) }
+    }
     graph.sql.queryOne(
         """
         SELECT a.name, a.image_url, a.spotify_id,
@@ -90,7 +116,7 @@ suspend fun AppViewModel.localArtist(id: String): LocalArtist? = withContext(Dis
         """.trimIndent(),
         listOf(id),
     ) {
-        LocalArtist(id, it.string(0)!!, it.string(1), it.string(2)!!, genres, (it.long(3) ?: 0).toInt(), it.long(4) ?: 0, it.long(5), top, albums, collabs)
+        LocalArtist(id, it.string(0)!!, it.string(1), it.string(2)!!, genres, (it.long(3) ?: 0).toInt(), it.long(4) ?: 0, it.long(5), top, albums, collabs, isrcs, links)
     }
 }
 
@@ -110,8 +136,11 @@ suspend fun AppViewModel.localAlbum(id: String): LocalAlbum? = withContext(Dispa
         """.trimIndent(),
         listOf(id),
     ) { Ranked(it.string(0)!!, it.string(1)!!, null, it.long(3) ?: 0, (it.long(4) ?: 0).toInt()) }
-    graph.sql.queryOne("SELECT name, image_url, spotify_id, album_type, release_date FROM album WHERE id = ?", listOf(id)) {
-        LocalAlbum(id, it.string(0)!!, it.string(1), it.string(2)!!, it.string(3), it.string(4), artists, tracks)
+    graph.sql.queryOne(
+        "SELECT name, image_url, spotify_id, album_type, release_date, (SELECT isrc FROM track WHERE album_id = album.id AND isrc IS NOT NULL LIMIT 1) FROM album WHERE id = ?",
+        listOf(id),
+    ) {
+        LocalAlbum(id, it.string(0)!!, it.string(1), it.string(2)!!, it.string(3), it.string(4), artists, tracks, it.string(5))
     }
 }
 

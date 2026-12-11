@@ -92,9 +92,7 @@ fun OverviewScreen(vm: AppViewModel, width: WidthClass, onOpenSettings: () -> Un
                     EmptyHint("Рост playtime в Steam сверх найденных сессий — игра на устройствах без коллектора (например, Steam Deck).")
                 }
             }
-            d.facts.take(2).forEach { f ->
-                item { SectionCard("А знаете ли вы") { Text(f.text, style = MaterialTheme.typography.bodyLarge) } }
-            }
+            if (d.facts.isNotEmpty()) item { FunFactCard(d.facts) }
         }
     }
 }

@@ -45,4 +45,18 @@ class DeadlockTest {
         assertEquals("Eternus 6", Deadlock.rankName(116))
         assertNull(Deadlock.rankName(0))
     }
+
+    @Test
+    fun parsesActiveMatchAndProfileLinks() {
+        val a = Deadlock.parseActive(
+            Json.parseToJsonElement(
+                """{"match_id":7,"start_time":100,"match_mode":4,"net_worth_team_0":10,"net_worth_team_1":20,
+                   "players":[{"account_id":1,"team":0,"hero_id":5},{"account_id":2,"team":1,"hero_id":6}]}""",
+            ),
+        )!!
+        assertEquals(listOf(2, 3), a.players.map { it.team }, "команды как в трансляции")
+        assertEquals(20, a.souls[3])
+        assertEquals("https://steamcommunity.com/profiles/76561198703652814", Deadlock.profileUrl(743387086L))
+        assertNull(Deadlock.rankImage(0))
+    }
 }

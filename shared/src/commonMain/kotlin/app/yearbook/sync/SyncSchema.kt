@@ -422,6 +422,17 @@ object SyncSchema {
             "utc_offset_min" to I,
             "origin" to S,
         ),
+        t(
+            "user_rating",
+            "id" to S,
+            "device_id" to S,
+            "created_at" to I,
+            "updated_at" to I,
+            "is_deleted" to I,
+            "entity_kind" to S,
+            "entity_id" to S,
+            "score" to I,
+        ),
     )
 
     private val byName = tables.associateBy { it.name }

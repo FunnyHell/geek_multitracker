@@ -327,7 +327,10 @@ class MalListService(
         return mediaId
     }
 
-    /** +[delta] к сериям (аниме) или главам (манга). Статус и даты подставляются как на сайте MAL. */
+    /** Сразу указать, сколько серий (аниме) или глав (манга) пройдено. */
+    suspend fun setProgress(item: MalListItem, value: Int): MalListItem = addProgress(item, value - item.progress)
+
+    /** +[delta] к сериям (аниме) или главам (манга); минус — откат ошибочной отметки. Статус и даты — как на сайте MAL. */
     suspend fun addProgress(item: MalListItem, delta: Int = 1): MalListItem {
         val total = item.total
         val next = (item.progress + delta).coerceAtLeast(0).let { if (total != null) it.coerceAtMost(total) else it }
@@ -363,6 +366,20 @@ class MalListService(
         val media = sql.queryOne(
             "SELECT title_en, title_ja, media_type, average_episode_sec, start_season FROM mal_media WHERE id = ?", listOf(item.mediaId),
         ) { listOf(it.string(0), it.string(1), it.string(2), it.long(3)?.toString(), it.string(4)) }!!
+        if (next < item.progress) {
+            // Откат: свежие наблюдения выше нового значения убираются, иначе статистика посчитает серии
+            // дважды (+1, −1, +1 = три серии вместо одной).
+            val col = if (anime) "progress_episodes" else "progress_chapters"
+            val floor = sql.queryOne(
+                "SELECT COALESCE(MAX(mal_updated_at), 0) FROM mal_progress_observation WHERE account_id = ? AND media_id = ? AND is_deleted = 0 AND $col <= ?",
+                listOf(accountId, item.mediaId, next.toLong()),
+            ) { it.long(0) } ?: 0L
+            val stale = sql.query(
+                "SELECT id FROM mal_progress_observation WHERE account_id = ? AND media_id = ? AND is_deleted = 0 AND is_baseline = 0 AND $col > ? AND mal_updated_at > ?",
+                listOf(accountId, item.mediaId, next.toLong(), floor),
+            ) { it.string(0)!! }
+            if (stale.isNotEmpty()) ingest.writerForCollectors.write { stale.forEach { softDelete("mal_progress_observation", it) } }
+        }
         MalCollector(api, ingest, sql).record(
             accountId, item.mediaId,
             MalEntry(

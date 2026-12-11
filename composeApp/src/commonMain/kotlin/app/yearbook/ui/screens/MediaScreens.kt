@@ -88,6 +88,7 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
         Text("${Fmt.plural((s.playCount + s.ytmPlays).toLong(), "прослушивание", "прослушивания", "прослушиваний")} · ${Fmt.plural(s.topArtists.size.toLong(), "артист", "артиста", "артистов")}",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (hasYtm && hasSpotify) SourceSplit(s.musicTotalMs, s.ytmMs)
+        FunFactLine(dashboard?.facts, "music")
         val list: (Int) -> List<Ranked> = { i ->
             when (i) { 0 -> s.topArtists; 1 -> s.topTracks; 2 -> s.topAlbums; 3 -> s.topPlaylists; else -> s.musicGenres }
                 .filter { matches(it.name, musicQuery) }.sortedWith(musicSort.comparator).take(if (musicQuery.isBlank()) 25 else 100)
@@ -201,6 +202,7 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            FunFactLine(dashboard?.facts, if (anime) "anime" else "manga")
             val top = if (anime) s.topAnime else s.topManga
             val genres = if (anime) s.animeGenres else s.mangaGenres
             val topCard = @Composable { m: Modifier ->
@@ -255,11 +257,13 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
     var busy by remember { mutableStateOf<String?>(null) }
     val inProgress = if (kind == MediaKind.ANIME) MalListStatus.WATCHING else MalListStatus.READING
     var query by rememberSaveable(kind) { mutableStateOf("") }
-    val sorts = remember(kind) {
+    val rk = if (kind == MediaKind.ANIME) app.yearbook.collector.RatedKind.ANIME else app.yearbook.collector.RatedKind.MANGA
+    val ratings = rememberRatings(vm, rk)
+    val sorts = remember(kind, ratings) {
         listOf(
             SortOption<MalListItem>("Недавние", compareByDescending { it.updatedAtMs }),
             SortOption("Название", compareBy { it.title.lowercase() }),
-            SortOption("Оценка", compareByDescending { it.score }),
+            SortOption("Оценка", compareByDescending { ratings[it.mediaId] ?: it.score }),
             SortOption("Время", compareByDescending { it.spentMs }),
             SortOption("Прогресс", compareByDescending { it.progress }),
         )
@@ -296,8 +300,7 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
                     val unit = if (kind == MediaKind.ANIME) "сер." else "гл."
                     Text(
                         "${item.progress}${item.total?.let { " / $it" } ?: ""} $unit" +
-                            (if (item.spentMs > 0) " · ${Fmt.hours(item.spentMs)}" else "") +
-                            (if (item.score > 0) " · ★ ${item.score}" else ""),
+                            (if (item.spentMs > 0) " · ${Fmt.hours(item.spentMs)}" else ""),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     item.total?.takeIf { it > 0 }?.let { total ->
@@ -307,14 +310,15 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
                         )
                     }
                 }
-                if (canMark && item.status != MalListStatus.COMPLETED && item.status != MalListStatus.DROPPED) {
-                    TextButton(enabled = busy == null, onClick = {
+                RatingButton(ratings[item.mediaId] ?: 0, { vm.rate(rk, item.mediaId, it) }, fallback = item.score, fallbackLabel = " MAL")
+                if (canMark && item.status != MalListStatus.DROPPED) {
+                    ProgressStepper(item.progress, item.total, enabled = busy == null) { n ->
                         busy = item.mediaId
                         scope.launch {
-                            message = runCatching { vm.malAddProgress(item) }.getOrElse { "Ошибка: ${it.message}" }
+                            message = runCatching { vm.malSetProgress(item, n) }.getOrElse { "Ошибка: ${it.message}" }
                             busy = null
                         }
-                    }) { Text(if (busy == item.mediaId) "…" else "+1") }
+                    }
                 }
             }
         }

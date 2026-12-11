@@ -88,9 +88,28 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
 
     private fun same(a: String, b: String) = a.lowercase().filter { it.isLetterOrDigit() } == b.lowercase().filter { it.isLetterOrDigit() }
 
-    suspend fun artist(name: String): ArtistInfo {
-        val dz = deezer("/search/artist", "q" to name, "limit" to 5)?.get("data").list
-            .let { list -> list.firstOrNull { same(it["name"].str.orEmpty(), name) } ?: list.firstOrNull() }
+    /**
+     * Исполнитель Deezer по ISRC своих треков: кто чаще всех среди авторов этих треков, тот и нужен.
+     * По имени ошибается: «MUKKA» из Spotify в Deezer записан как «МУККА», а поиск по имени находит другого.
+     */
+    private suspend fun deezerArtistByIsrc(name: String, isrcs: List<String>): Long? {
+        val votes = mutableMapOf<Long, Int>()
+        val names = mutableMapOf<Long, String>()
+        for (isrc in isrcs.distinct().take(4)) {
+            val t = runCatching { deezer("/track/isrc:$isrc") }.getOrNull() ?: continue
+            t["contributors"].list.ifEmpty { listOf(t["artist"]) }
+                .mapNotNull { p -> p["id"].long?.also { names[it] = p["name"].str.orEmpty() } }.distinct()
+                .forEach { votes[it] = (votes[it] ?: 0) + 1 }
+        }
+        return votes.entries.sortedWith(compareByDescending<Map.Entry<Long, Int>> { it.value }.thenByDescending { same(names[it.key].orEmpty(), name) })
+            .firstOrNull()?.key
+    }
+
+    /** [spotifyId] и [isrcs] (ISRC своих треков исполнителя) нужны, чтобы не перепутать тёзок. */
+    suspend fun artist(name: String, spotifyId: String? = null, isrcs: List<String> = emptyList()): ArtistInfo {
+        val dz = deezerArtistByIsrc(name, isrcs)?.let { deezer("/artist/$it") }
+            ?: deezer("/search/artist", "q" to name, "limit" to 10)?.get("data").list
+                .let { list -> list.filter { same(it["name"].str.orEmpty(), name) }.maxByOrNull { it["nb_fan"].long ?: 0 } ?: list.firstOrNull() }
         val dzId = dz?.get("id").long
         val albums = dzId?.let { id ->
             deezer("/artist/$id/albums", "limit" to 100)?.get("data").list.map {
@@ -106,7 +125,7 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
                 ExtTrack(it["title"].str.orEmpty(), it["album"]["title"].str, it["album"]["cover_medium"].str, it["duration"].long?.toInt() ?: 0, it["link"].str)
             }
         }.orEmpty()
-        val mb = runCatching { musicBrainz(name) }.getOrNull()
+        val mb = runCatching { musicBrainz(name, spotifyId, isrcs) }.getOrNull()
         val wiki = mb?.wikidata?.let { runCatching { wikipedia(it) }.getOrNull() }
         return ArtistInfo(
             name = dz?.get("name").str ?: name,
@@ -133,12 +152,31 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
         val members: List<BandMember>, val memberOf: List<String>, val genres: List<Pair<String, Int>>, val wikidata: String?,
     )
 
-    private suspend fun musicBrainz(name: String): Mb? {
+    /** Артист MusicBrainz: по ссылке на Spotify, затем по ISRC трека и только потом по точному имени. */
+    private suspend fun musicBrainzId(name: String, spotifyId: String?, isrcs: List<String>): String? {
+        spotifyId?.let { sid ->
+            cache.json("musicbrainz", "spotify:$sid", MetaCache.MONTH) {
+                fetch("https://musicbrainz.org/ws/2/url", "resource" to "https://open.spotify.com/artist/$sid", "inc" to "artist-rels", "fmt" to "json")
+            }?.get("relations").list.firstNotNullOfOrNull { it["artist"]["id"].str }?.let { return it }
+        }
+        for (isrc in isrcs.take(2)) {
+            val credits = cache.json("musicbrainz", "isrc:$isrc", MetaCache.MONTH) {
+                delay(1_100)
+                fetch("https://musicbrainz.org/ws/2/isrc/$isrc", "inc" to "artist-credits", "fmt" to "json")
+            }?.get("recordings").list.flatMap { it["artist-credit"].list }
+            val hit = credits.firstOrNull { same(it["name"].str.orEmpty(), name) || same(it["artist"]["name"].str.orEmpty(), name) }
+                ?: credits.distinctBy { it["artist"]["id"].str }.singleOrNull()
+            hit?.get("artist")?.get("id").str?.let { return it }
+        }
         val search = cache.json("musicbrainz", "search:$name", MetaCache.MONTH) {
             fetch("https://musicbrainz.org/ws/2/artist", "query" to "artist:\"$name\"", "fmt" to "json", "limit" to 3)
         }
-        val hit = search?.get("artists").list.let { l -> l.firstOrNull { same(it["name"].str.orEmpty(), name) } ?: l.firstOrNull() } ?: return null
-        val id = hit["id"].str ?: return null
+        // По имени — только точное совпадение: лучше без справки, чем справка о тёзке.
+        return search?.get("artists").list.firstOrNull { same(it["name"].str.orEmpty(), name) }?.get("id").str
+    }
+
+    private suspend fun musicBrainz(name: String, spotifyId: String?, isrcs: List<String>): Mb? {
+        val id = musicBrainzId(name, spotifyId, isrcs) ?: return null
         val full = cache.json("musicbrainz", "artist:$id", MetaCache.MONTH) {
             delay(1_100) // правило MusicBrainz: не чаще раза в секунду
             fetch("https://musicbrainz.org/ws/2/artist/$id", "inc" to "artist-rels+url-rels+genres+tags", "fmt" to "json")
@@ -177,11 +215,16 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
         return null
     }
 
-    suspend fun track(artist: String, title: String): TrackInfo? {
-        val hit = deezer("/search/track", "q" to "artist:\"$artist\" track:\"$title\"", "limit" to 5)?.get("data").list
-            .let { l -> l.firstOrNull { same(it["title"].str.orEmpty(), title) } ?: l.firstOrNull() } ?: return null
-        val id = hit["id"].long ?: return null
-        val t = deezer("/track/$id") ?: hit
+    /** [isrc] — точный код записи; без него поиск по исполнителю и названию. */
+    suspend fun track(artist: String, title: String, isrc: String? = null): TrackInfo? {
+        val exact = isrc?.let { runCatching { deezer("/track/isrc:$it") }.getOrNull() }
+        val t = exact ?: run {
+            val hit = deezer("/search/track", "q" to "artist:\"$artist\" track:\"$title\"", "limit" to 5)?.get("data").list.let { l ->
+                l.firstOrNull { same(it["title"].str.orEmpty(), title) && same(it["artist"]["name"].str.orEmpty(), artist) }
+                    ?: l.firstOrNull { same(it["title"].str.orEmpty(), title) } ?: l.firstOrNull()
+            } ?: return null
+            deezer("/track/${hit["id"].long ?: return null}") ?: hit
+        }
         val albumId = t["album"]["id"].long
         val album = albumId?.let { deezer("/album/$it") }
         return TrackInfo(
@@ -200,9 +243,14 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
         )
     }
 
-    suspend fun album(artist: String, title: String, deezerId: Long? = null): AlbumInfo? {
-        val id = deezerId ?: deezer("/search/album", "q" to "artist:\"$artist\" album:\"$title\"", "limit" to 5)?.get("data").list
-            .let { l -> l.firstOrNull { same(it["title"].str.orEmpty(), title) } ?: l.firstOrNull() }?.get("id").long ?: return null
+    /** [isrc] — любой трек альбома: по нему альбом находится точно. */
+    suspend fun album(artist: String, title: String, deezerId: Long? = null, isrc: String? = null): AlbumInfo? {
+        val viaTrack = isrc?.let { runCatching { deezer("/track/isrc:$it") }.getOrNull() }?.get("album")
+        val id = deezerId ?: viaTrack?.takeIf { same(it["title"].str.orEmpty(), title) }?.get("id").long
+            ?: deezer("/search/album", "q" to "artist:\"$artist\" album:\"$title\"", "limit" to 5)?.get("data").list.let { l ->
+                l.firstOrNull { same(it["title"].str.orEmpty(), title) && same(it["artist"]["name"].str.orEmpty(), artist) }
+                    ?: l.firstOrNull { same(it["title"].str.orEmpty(), title) }
+            }?.get("id").long ?: viaTrack?.get("id").long ?: return null
         val a = deezer("/album/$id") ?: return null
         return AlbumInfo(
             a["title"].str ?: title, a["cover_xl"].str ?: a["cover_big"].str, a["release_date"].str,

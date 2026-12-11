@@ -2,6 +2,7 @@ package app.yearbook.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,108 +15,153 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.yearbook.Settings
+import app.yearbook.collector.deadlock.ActiveMatch
 import app.yearbook.collector.deadlock.Bucket
 import app.yearbook.collector.deadlock.Deadlock
+import app.yearbook.collector.deadlock.DlHero
 import app.yearbook.collector.deadlock.DlMatch
 import app.yearbook.collector.deadlock.DlMode
 import app.yearbook.collector.deadlock.DlPeriod
+import app.yearbook.collector.deadlock.DlPlayer
 import app.yearbook.collector.deadlock.DlReport
 import app.yearbook.collector.deadlock.HeroLine
-import app.yearbook.collector.deadlock.LiveEvent
-import app.yearbook.collector.deadlock.LiveExtra
-import app.yearbook.collector.deadlock.LivePlayer
 import app.yearbook.collector.deadlock.PlayerLine
 import app.yearbook.core.Calendar
 import app.yearbook.ui.AppViewModel
 import app.yearbook.ui.EmptyHint
+import app.yearbook.ui.Entity
 import app.yearbook.ui.Fmt
 import app.yearbook.ui.RemoteImage
 import app.yearbook.ui.SectionCard
 import app.yearbook.ui.StatusMessage
 import app.yearbook.ui.WidthClass
+import app.yearbook.ui.charts.hoverTap
+import app.yearbook.ui.theme.NumberStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val Win = Color(0xFF4CAF7A)
-private val Loss = Color(0xFFE06464)
+internal val DlWin = Color(0xFF4CAF7A)
+internal val DlLoss = Color(0xFFE06464)
+internal val DlLive = Color(0xFFE5484D)
 
-private fun pct(x: Double) = "${(x * 100).roundToInt()}%"
+internal fun pct(x: Double) = "${(x * 100).roundToInt()}%"
 private fun one(x: Double) = ((x * 10).roundToInt() / 10.0).toString()
+private fun big(x: Double) = Fmt.grouped(x.roundToInt().toLong())
 private fun wrColor(x: Double, n: Int) = when {
     n < 3 -> Color.Unspecified
-    x >= 0.55 -> Win
-    x < 0.45 -> Loss
+    x >= 0.55 -> DlWin
+    x < 0.45 -> DlLoss
     else -> Color.Unspecified
 }
-private val MON = listOf("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
 private fun dayOf(vm: AppViewModel, ms: Long): String {
     val d = Calendar.localDate(ms, vm.graph.clock.utcOffsetMinutes(ms))
-    return "${d.day} ${MON[d.month - 1]} ${d.year}"
+    return "${d.day} ${Fmt.monthsShort[d.month - 1]} ${d.year}"
 }
 private fun timeOf(vm: AppViewModel, ms: Long): String {
-    val local = Calendar.localHour(ms, vm.graph.clock.utcOffsetMinutes(ms)) * 60L + (Calendar.localMs(ms, vm.graph.clock.utcOffsetMinutes(ms)) / 60_000).mod(60L)
+    val local = (Calendar.localMs(ms, vm.graph.clock.utcOffsetMinutes(ms)) / 60_000).mod(1440L)
     return "${local / 60}:${(local % 60).toString().padStart(2, '0')}"
 }
 private fun dur(s: Long) = if (s >= 3600) "${s / 3600} ч ${(s % 3600) / 60} мин" else "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 
-/** Статистика Deadlock: винрейт, герои, напарники, соперники, время суток и ранг — по deadlock-api.com. */
+private fun AppViewModel.myDeadlockAccount(): Long? =
+    graph.settings[Settings.DEADLOCK_ACCOUNT]?.toLongOrNull() ?: graph.settings[Settings.STEAM_ID]?.let(Deadlock::accountId)
+
+/**
+ * Статистика Deadlock по deadlock-api.com: винрейт, герои, напарники, соперники, время и ранг.
+ * [viewing] — чужой профиль; null — свой.
+ */
 @Composable
-fun DeadlockScreen(vm: AppViewModel, width: WidthClass) {
-    var account by remember {
-        mutableStateOf(
-            vm.graph.settings[Settings.DEADLOCK_ACCOUNT]?.toLongOrNull() ?: vm.graph.settings[Settings.STEAM_ID]?.let(Deadlock::accountId),
-        )
-    }
+fun DeadlockScreen(vm: AppViewModel, width: WidthClass, viewing: Long? = null) {
+    var mine by remember { mutableStateOf(vm.myDeadlockAccount()) }
+    val account = viewing ?: mine
+    val isMe = viewing == null || viewing == mine
     var period by rememberSaveable { mutableStateOf(DlPeriod.ALL) }
     var mode by rememberSaveable { mutableStateOf(DlMode.ALL) }
     var reload by remember { mutableIntStateOf(0) }
-    var report by remember { mutableStateOf<DlReport?>(null) }
+    var report by remember(account) { mutableStateOf<DlReport?>(null) }
+    var heroes by remember { mutableStateOf<Map<Int, DlHero>>(emptyMap()) }
+    var active by remember(account) { mutableStateOf<List<ActiveMatch>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { heroes = runCatching { withContext(Dispatchers.Default) { vm.graph.deadlock.heroes() } }.getOrDefault(emptyMap()) }
     LaunchedEffect(account, period, mode, reload) {
         val id = account ?: return@LaunchedEffect
         status = "…"
         val now = vm.graph.clock.nowMs()
-        runCatching {
-            withContext(Dispatchers.Default) {
+        try {
+            report = withContext(Dispatchers.Default) {
                 vm.graph.deadlock.report(id, period, mode, now, vm.graph.clock.utcOffsetMinutes(now), refresh = reload > 0)
             }
-        }.onSuccess { report = it; status = null }.onFailure { status = "Не удалось загрузить: ${it.message}" }
+            status = null
+        } catch (e: CancellationException) {
+            throw e // сменили фильтр — результат покажет следующий запуск
+        } catch (e: Exception) {
+            status = "Ошибка: ${e.message}"
+        }
+    }
+    // Кто из этого профиля и его напарников сейчас в матче.
+    val circle = report?.let { r -> (r.party + r.mates).map { it.accountId }.distinct() }.orEmpty()
+    LaunchedEffect(account, circle) {
+        val id = account ?: return@LaunchedEffect
+        while (true) {
+            runCatching { withContext(Dispatchers.Default) { vm.graph.deadlock.active(listOf(id) + circle) } }.onSuccess { active = it }
+            delay(60_000)
+        }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AccountCard(vm, account, report) { account = it; report = null }
+        ProfileCard(vm, report, isMe, viewing == null, account) { id ->
+            vm.graph.settings[Settings.DEADLOCK_ACCOUNT] = id.toString(); mine = id
+        }
         if (account == null) return@Column
-        LiveCard(vm, account!!, report?.heroesById.orEmpty()) { reload++ }
+        if (viewing == null) MyLiveCard(vm, account, heroes, active.firstOrNull { m -> m.players.any { it.accountId == account } }, width) { reload++ }
+        val names = report?.let { r -> (r.party + r.mates).associate { it.accountId to it.name } }.orEmpty() + (account to report?.name)
+        active.filter { m -> viewing != null || m.players.none { it.accountId == account } }.take(4).forEach { m ->
+            val who = m.players.map { it.accountId }.filter { it == account || it in circle }.sortedByDescending { it == account }
+            OtherLiveCard(vm, m, who, names, mine, heroes, width)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DlPeriod.entries.forEach { p -> FilterChip(p == period, { period = p }, label = { Text(p.title) }) }
             Box(Modifier.width(8.dp))
@@ -125,326 +171,371 @@ fun DeadlockScreen(vm: AppViewModel, width: WidthClass) {
         StatusMessage(status)
         val r = report ?: return@Column
         if (r.matches == 0) {
-            EmptyHint("За этот период матчей нет. Если вы играли, а здесь пусто — профиль Steam может быть закрыт: deadlock-api.com видит матчи открытых профилей и тех, с кем вы играли.")
+            EmptyHint("За этот период матчей нет. Если игрок играл — скорее всего, его профиль Steam закрыт.")
             return@Column
         }
-        Summary(r)
         val wide = width != WidthClass.COMPACT
-        SectionCard("Герои") { r.heroes.forEach { HeroRow(vm, it) } }
-        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) { Players("С кем играете чаще всего", "В одной команде (включая случайных)", r.mates, vm) }
-            Column(Modifier.weight(1f)) { Players("Против кого чаще всего", "Винрейт — ваш, в матчах против него", r.enemies, vm) }
-        } else {
-            Players("С кем играете чаще всего", "В одной команде (включая случайных)", r.mates, vm)
-            Players("Против кого чаще всего", "Винрейт — ваш, в матчах против него", r.enemies, vm)
+        val live = active.flatMap { m -> m.players.map { it.accountId } }.toSet()
+        Summary(r, wide)
+        SectionCard("Герои") { Heroes(vm, r, wide) }
+        SideBySide(wide, { Players("Напарники", r.mates, live, vm) }, { Players("Соперники · винрейт против них", r.enemies, live, vm) })
+        if (r.party.isNotEmpty()) Players("В группе", r.party, live, vm)
+        SectionCard("Когда выигрывается") {
+            WinColumns("Время суток", r.byHour, every = if (wide) 2 else 4)
+            SideBySide(wide, { WinColumns("День недели", r.byWeekday) }, { WinColumns("Длительность матча", r.byLength) })
+            if (r.byMonth.size > 1) WinColumns("Месяцы", r.byMonth.takeLast(if (wide) 14 else 6))
+            EmptyHint("Высота — число матчей, цвет — винрейт: зелёный от 55%, красный ниже 45%.")
         }
-        if (r.party.isNotEmpty()) Players("В группе", "Матчи, где вы были в одном пати", r.party, vm)
-        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) { Buckets("По времени суток", r.byHour.filter { it.matches > 0 }.map { it.copy(label = "${it.label}:00") }) }
-            Column(Modifier.weight(1f)) {
-                Buckets("По дням недели", r.byWeekday)
-                Box(Modifier.height(12.dp))
-                Buckets("По длительности матча", r.byLength)
-            }
-        } else {
-            Buckets("По времени суток", r.byHour.filter { it.matches > 0 }.map { it.copy(label = "${it.label}:00") })
-            Buckets("По дням недели", r.byWeekday)
-            Buckets("По длительности матча", r.byLength)
-        }
-        if (r.byMonth.size > 1) Buckets("По месяцам", r.byMonth)
         RankHistory(vm, r)
-        r.best?.let { b -> SectionCard("Лучший матч") { MatchRow(vm, r, b) } }
-        SectionCard("Последние матчи") {
-            r.recent.forEach { MatchRow(vm, r, it) }
+        r.best?.let { b -> SectionCard("Лучший матч") { MatchRow(vm, r, b, wide) } }
+        SectionCard("Последние матчи") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { r.recent.forEach { MatchRow(vm, r, it, wide) } } }
+        EmptyHint("Данные: deadlock-api.com")
+    }
+}
+
+/** Два блока рядом на широком экране, друг под другом — на узком. */
+@Composable
+private fun SideBySide(wide: Boolean, a: @Composable () -> Unit, b: @Composable () -> Unit) {
+    if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Box(Modifier.weight(1f)) { a() }; Box(Modifier.weight(1f)) { b() } }
+    else { a(); b() }
+}
+
+// ---------------------------------------------------------------- Профиль
+
+@Composable
+private fun ProfileCard(vm: AppViewModel, report: DlReport?, isMe: Boolean, own: Boolean, account: Long?, onMyAccount: (Long) -> Unit) {
+    var picker by remember { mutableStateOf(if (account == null) "me" else null) }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (account != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    RemoteImage(vm, report?.avatar, null, Modifier.size(64.dp), CircleShape)
+                    Column(Modifier.weight(1f)) {
+                        Text(report?.name ?: "Аккаунт $account", style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(Deadlock.rankName(report?.badge) ?: "Без ранга", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Deadlock.rankImage(report?.badge)?.let { RemoteImage(vm, it, Deadlock.rankName(report?.badge), Modifier.size(72.dp), contentScale = ContentScale.Fit) }
+                }
+                if (report != null && report.recent.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    // Последние 20 матчей: слева старые, справа свежие.
+                    report.recent.take(20).reversed().forEach { m ->
+                        Box(Modifier.weight(1f).height(if (m.win) 18.dp else 10.dp).background(if (m.win) DlWin else DlLoss, RoundedCornerShape(3.dp)))
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.platform.openUrl(Deadlock.profileUrl(account)) }) { Text("Steam ↗") }
+                    OutlinedButton(onClick = { picker = if (picker == "find") null else "find" }) { Text("Найти игрока") }
+                    if (own) TextButton(onClick = { picker = if (picker == "me") null else "me" }) { Text("Сменить аккаунт") }
+                    else if (!isMe) TextButton(onClick = { vm.nav.open(Entity.Deadlock) }) { Text("Мой профиль") }
+                }
+            }
+            val mode = picker
+            if (mode != null) PlayerPicker(vm, if (mode == "me") "Ваш ник, ссылка на профиль Steam или SteamID64" else "Ник, ссылка на профиль Steam или SteamID64") { id ->
+                if (mode == "me") onMyAccount(id) else vm.nav.open(Entity.DeadlockPlayer(id))
+                picker = null
+            }
         }
-        EmptyHint("Данные: deadlock-api.com (открытый проект сообщества). Урон, точность и MVP есть не для всех матчей — только для тех, что API успел разобрать.")
     }
 }
 
 @Composable
-private fun AccountCard(vm: AppViewModel, account: Long?, report: DlReport?, onAccount: (Long?) -> Unit) {
-    var edit by remember { mutableStateOf(account == null) }
+private fun PlayerPicker(vm: AppViewModel, hint: String, onPick: (Long) -> Unit) {
+    val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<DlPlayer>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    SectionCard("Deadlock") {
-        if (report != null && !edit) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RemoteImage(vm, report.avatar, null, Modifier.size(56.dp), CircleShape)
-            Column(Modifier.weight(1f)) {
-                Text(report.name ?: "Аккаунт ${report.accountId}", style = MaterialTheme.typography.titleLarge)
-                Text(Deadlock.rankName(report.badge)?.let { "Ранг: $it" } ?: "Ранг не определён", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = { edit = true }) { Text("Другой аккаунт") }
-        }
-        if (edit || account == null) {
-            EmptyHint("Ссылка на профиль Steam (steamcommunity.com/profiles/…), SteamID64 или код друга. Если в настройках подключён Steam — аккаунт подставится сам.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, { input = it; error = null }, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("76561198…") })
-                Button(onClick = {
-                    val id = Deadlock.accountId(input)
-                    if (id == null) error = "Не похоже на SteamID или ссылку на профиль (ссылки вида /id/имя не подходят — нужна с номером)"
-                    else { vm.graph.settings[Settings.DEADLOCK_ACCOUNT] = id.toString(); edit = false; onAccount(id) }
-                }) { Text("Показать") }
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    fun go() {
+        val q = input.trim().ifEmpty { return }
+        val id = Deadlock.accountId(q)
+        if (id != null) { onPick(id); return }
+        scope.launch {
+            error = null
+            runCatching { withContext(Dispatchers.Default) { vm.graph.deadlock.search(q) } }.onSuccess { found = it }.onFailure { error = it.message }
         }
     }
-}
-
-@Composable
-private fun Tile(value: String, label: String, color: Color = Color.Unspecified) {
-    Column(Modifier.widthIn(min = 120.dp).padding(end = 16.dp, bottom = 8.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = color)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            input, { input = it }, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }),
+        )
+        Button(onClick = { go() }) { Text("Найти") }
     }
-}
-
-@Composable
-private fun Summary(r: DlReport) {
-    SectionCard("Итог") {
-        FlowRow {
-            Tile(Fmt.grouped(r.matches.toLong()), "матчей · ${r.wins} побед, ${r.matches - r.wins} поражений")
-            Tile(pct(r.winrate), "винрейт", wrColor(r.winrate, r.matches))
-            Tile(one(r.kda), "KDA")
-            Tile("${one(r.kills.toDouble() / r.matches)} / ${one(r.deaths.toDouble() / r.matches)} / ${one(r.assists.toDouble() / r.matches)}", "убийства / смерти / помощь за матч")
-            Tile(Fmt.grouped(r.avgSoulsPerMin.roundToInt().toLong()), "душ в минуту")
-            Tile(one(r.avgLastHits), "добито крипов за матч")
-            Tile(dur(r.timeS), "в матчах")
-            Tile(dur(r.avgDurationS.toLong()), "средний матч")
-            Tile(
-                if (r.streakNow >= 0) "${r.streakNow} W" else "${-r.streakNow} L", "текущая серия",
-                if (r.streakNow >= 3) Win else if (r.streakNow <= -3) Loss else Color.Unspecified,
-            )
-            Tile("${r.bestWinStreak} / ${r.worstLossStreak}", "рекорд серий побед / поражений")
-            if (r.abandons > 0) Tile(r.abandons.toString(), "покинутых матчей", Loss)
-        }
-    }
-}
-
-@Composable
-private fun WinBar(winrate: Double, modifier: Modifier = Modifier) {
-    Box(modifier.height(6.dp).background(Loss.copy(alpha = 0.35f), RoundedCornerShape(3.dp))) {
-        Box(Modifier.fillMaxWidth(winrate.toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(Win, RoundedCornerShape(3.dp)))
-    }
-}
-
-@Composable
-private fun HeroRow(vm: AppViewModel, h: HeroLine) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            RemoteImage(vm, h.hero?.icon, h.hero?.name, Modifier.size(36.dp), RoundedCornerShape(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(h.hero?.name ?: "Герой ${h.heroId}", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${Fmt.plural(h.matches.toLong(), "матч", "матча", "матчей")} · KDA ${one(h.kda)} · " +
-                        "${one(h.kills.toDouble() / h.matches)}/${one(h.deaths.toDouble() / h.matches)}/${one(h.assists.toDouble() / h.matches)} · " +
-                        "${Fmt.grouped(h.soulsPerMin.roundToInt().toLong())} душ/мин",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Column(Modifier.width(90.dp), horizontalAlignment = Alignment.End) {
-                Text(pct(h.winrate), fontWeight = FontWeight.Bold, color = wrColor(h.winrate, h.matches))
-                WinBar(h.winrate, Modifier.width(80.dp))
-            }
-        }
-        if (open) {
-            val d = h.detail
-            Text(
-                buildString {
-                    append("Время: ${dur(h.timeS)} · последний матч ${dayOf(vm, h.lastPlayedS * 1000)}")
-                    if (d != null) {
-                        append("\nУрон по игрокам ${Fmt.grouped(d.damagePerMin.roundToInt().toLong())}/мин · получено ${Fmt.grouped(d.damageTakenPerMin.roundToInt().toLong())}/мин")
-                        append(" · по объектам ${Fmt.grouped(d.objDamagePerMin.roundToInt().toLong())}/мин")
-                        append("\nТочность ${pct(d.accuracy)} · в голову ${pct(d.critRate)} · добивания ${one(d.lastHitsPerMin)}/мин · денаи ${one(d.deniesPerMatch)} за матч")
-                        if (d.mvpRated > 0) append("\nMVP: ${d.mvp} из ${d.mvpRated} оценённых матчей")
-                    } else append("\nПодробных показателей (урон, точность) по этому герою пока нет.")
-                },
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 46.dp, top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Players(title: String, hint: String, list: List<PlayerLine>, vm: AppViewModel) {
-    SectionCard(title) {
-        EmptyHint(hint)
-        if (list.isEmpty()) EmptyHint("Нет данных.")
+    error?.let { StatusMessage("Ошибка: $it") }
+    found?.let { list ->
+        if (list.isEmpty()) EmptyHint("Никого не нашлось.")
         list.forEach { p ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RemoteImage(vm, p.avatar, null, Modifier.size(28.dp), CircleShape)
-                Text(p.name ?: "#${p.accountId}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${p.matches}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(pct(p.winrate), Modifier.width(48.dp), fontWeight = FontWeight.Bold, color = wrColor(p.winrate, p.matches))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onPick(p.accountId) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RemoteImage(vm, p.avatar, null, Modifier.size(32.dp), CircleShape)
+                Text(p.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${p.recentMatches} матч. за 30 дней", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
+// ---------------------------------------------------------------- Итог и герои
+
 @Composable
-private fun Buckets(title: String, list: List<Bucket>) {
-    SectionCard(title) {
-        val maxN = list.maxOfOrNull { it.matches }?.coerceAtLeast(1) ?: 1
-        list.forEach { b ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(b.label, Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
-                Box(Modifier.weight(1f)) {
-                    LinearProgressIndicator(
-                        progress = { b.matches.toFloat() / maxN }, modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = wrColor(b.winrate, b.matches).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.primary,
+private fun Tile(value: String, label: String, modifier: Modifier, color: Color = Color.Unspecified) {
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun Summary(r: DlReport, wide: Boolean) {
+    val n = r.matches.toDouble()
+    SectionCard("Итог") {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(pct(r.winrate), style = NumberStyle, color = wrColor(r.winrate, r.matches))
+            Text("  винрейт · ${Fmt.plural(r.matches.toLong(), "матч", "матча", "матчей")}", Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        WinBar(r.winrate, Modifier.fillMaxWidth(), 12.dp)
+        Row {
+            Text("Победы: ${Fmt.grouped(r.wins.toLong())}", Modifier.weight(1f), color = DlWin, style = MaterialTheme.typography.labelLarge)
+            Text("Поражения: ${Fmt.grouped((r.matches - r.wins).toLong())}", color = DlLoss, style = MaterialTheme.typography.labelLarge)
+        }
+        val streak = r.streakNow
+        val tiles = listOf(
+            Triple(one(r.kda), "KDA", Color.Unspecified),
+            Triple("${one(r.kills / n)} / ${one(r.deaths / n)} / ${one(r.assists / n)}", "K / D / A за матч", Color.Unspecified),
+            Triple(big(r.avgSoulsPerMin), "душ в минуту", Color.Unspecified),
+            Triple(big(r.avgLastHits), "крипов за матч", Color.Unspecified),
+            Triple(Fmt.hours(r.timeS * 1000), "в матчах", Color.Unspecified),
+            Triple(dur(r.avgDurationS.toLong()), "средний матч", Color.Unspecified),
+            Triple(
+                if (streak >= 0) "$streak W" else "${abs(streak)} L", if (streak >= 0) "побед подряд сейчас" else "поражений подряд сейчас",
+                if (streak >= 3) DlWin else if (streak <= -3) DlLoss else Color.Unspecified,
+            ),
+            Triple("${r.bestWinStreak} W / ${r.worstLossStreak} L", "рекордные серии", Color.Unspecified),
+        )
+        tiles.chunked(if (wide) 4 else 2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { (v, l, c) -> Tile(v, l, Modifier.weight(1f), c) } }
+        }
+        if (r.abandons > 0) EmptyHint("Покинуто матчей: ${r.abandons}")
+    }
+}
+
+@Composable
+private fun WinBar(winrate: Double, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+    Box(modifier.height(height).background(DlLoss.copy(alpha = 0.45f), RoundedCornerShape(height))) {
+        Box(Modifier.fillMaxWidth(winrate.toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(DlWin, RoundedCornerShape(height)))
+    }
+}
+
+@Composable
+private fun Heroes(vm: AppViewModel, r: DlReport, wide: Boolean) {
+    var all by rememberSaveable { mutableStateOf(false) }
+    val slots = if (wide) 4 else 2
+    val top = r.heroes.take(slots)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        top.forEach { h ->
+            Box(Modifier.weight(1f).height(200.dp).clip(RoundedCornerShape(14.dp))) {
+                RemoteImage(vm, h.hero?.card ?: h.hero?.icon, h.hero?.name, Modifier.fillMaxSize())
+                Column(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                        .padding(start = 12.dp, end = 12.dp, top = 36.dp, bottom = 10.dp),
+                ) {
+                    Text(h.hero?.name ?: "#${h.heroId}", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${pct(h.winrate)} · ${Fmt.plural(h.matches.toLong(), "матч", "матча", "матчей")}",
+                        color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 1,
                     )
                 }
-                Text("${b.matches}", Modifier.width(36.dp), style = MaterialTheme.typography.bodySmall)
-                Text(if (b.matches == 0) "—" else pct(b.winrate), Modifier.width(40.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
             }
         }
-        EmptyHint("Полоса — число матчей, цвет и % — винрейт.")
+        repeat(slots - top.size) { Box(Modifier.weight(1f)) }
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    @Composable
+    fun head(t: String, m: Modifier, align: TextAlign = TextAlign.End) = Text(t, m, style = MaterialTheme.typography.labelMedium, color = muted, textAlign = align)
+    Column {
+        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            head("Герой", Modifier.weight(1f), TextAlign.Start)
+            head("Матчи", Modifier.width(52.dp))
+            head("KDA", Modifier.width(44.dp))
+            if (wide) {
+                head("K / D / A", Modifier.width(130.dp))
+                head("Душ/мин", Modifier.width(64.dp))
+            }
+            head("Винрейт", Modifier.width(if (wide) 150.dp else 60.dp))
+        }
+        (if (all) r.heroes else r.heroes.take(8)).forEach { HeroRow(vm, it, wide) }
+    }
+    if (r.heroes.size > 8) TextButton(onClick = { all = !all }) { Text(if (all) "Свернуть" else "Все герои · ${r.heroes.size}") }
+}
+
+@Composable
+private fun HeroRow(vm: AppViewModel, h: HeroLine, wide: Boolean) {
+    var open by remember(h.heroId) { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RemoteImage(vm, h.hero?.icon, h.hero?.name, Modifier.size(34.dp), RoundedCornerShape(8.dp))
+                Text(h.hero?.name ?: "#${h.heroId}", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("${h.matches}", Modifier.width(52.dp), textAlign = TextAlign.End)
+            Text(one(h.kda), Modifier.width(44.dp), textAlign = TextAlign.End)
+            if (wide) {
+                val n = h.matches.toDouble()
+                Text("${one(h.kills / n)} / ${one(h.deaths / n)} / ${one(h.assists / n)}", Modifier.width(130.dp), textAlign = TextAlign.End, color = muted, maxLines = 1)
+                Text(big(h.soulsPerMin), Modifier.width(64.dp), textAlign = TextAlign.End, color = muted)
+                WinBar(h.winrate, Modifier.width(90.dp))
+            }
+            Text(pct(h.winrate), Modifier.width(if (wide) 50.dp else 60.dp), fontWeight = FontWeight.Bold, color = wrColor(h.winrate, h.matches), textAlign = TextAlign.End)
+        }
+        if (open) FlowRow(
+            Modifier.padding(start = 44.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val d = h.detail
+            val facts = listOf("в игре" to dur(h.timeS), "последний матч" to dayOf(vm, h.lastPlayedS * 1000)) + if (d == null) emptyList() else listOfNotNull(
+                "урон/мин" to big(d.damagePerMin), "получено/мин" to big(d.damageTakenPerMin), "по объектам/мин" to big(d.objDamagePerMin),
+                "точность" to pct(d.accuracy), "в голову" to pct(d.critRate), "крипов/мин" to one(d.lastHitsPerMin), "денаев за матч" to one(d.deniesPerMatch),
+                ("MVP" to "${d.mvp} из ${d.mvpRated}").takeIf { d.mvpRated > 0 },
+            )
+            facts.forEach { (k, v) ->
+                Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Text(v, style = MaterialTheme.typography.labelLarge)
+                    Text(k, style = MaterialTheme.typography.labelSmall, color = muted)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Игроки, время, ранг, матчи
+
+@Composable
+private fun Players(title: String, list: List<PlayerLine>, live: Set<Long>, vm: AppViewModel) {
+    SectionCard(title) {
+        if (list.isEmpty()) EmptyHint("Нет данных.")
+        Column {
+            list.forEach { p ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { vm.nav.open(Entity.DeadlockPlayer(p.accountId)) }.padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RemoteImage(vm, p.avatar, null, Modifier.size(30.dp), CircleShape)
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name ?: "#${p.accountId}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (p.accountId in live) Text("● в матче", color = DlLive, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Text("${p.matches}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(pct(p.winrate), Modifier.width(46.dp), fontWeight = FontWeight.Bold, color = wrColor(p.winrate, p.matches), textAlign = TextAlign.End)
+                    SteamLink(vm, p.accountId)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SteamLink(vm: AppViewModel, accountId: Long) {
+    Text(
+        "Steam ↗", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.platform.openUrl(Deadlock.profileUrl(accountId)) }.padding(6.dp),
+    )
+}
+
+/** Столбики: высота — число матчей, цвет — винрейт. [every] — через сколько столбцов писать подпись (часы суток). */
+@Composable
+private fun WinColumns(title: String, list: List<Bucket>, every: Int = 1) {
+    val maxN = list.maxOfOrNull { it.matches }?.coerceAtLeast(1) ?: 1
+    var picked by remember(list) { mutableStateOf<Int?>(null) }
+    var w by remember { mutableIntStateOf(0) }
+    fun at(x: Float): Int? = if (w == 0) null else (x / (w.toFloat() / list.size)).toInt().takeIf { it in list.indices }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            picked?.let { list.getOrNull(it) }?.let { b ->
+                Text(
+                    "${b.label}${if (every > 1) ":00" else ""} · ${Fmt.plural(b.matches.toLong(), "матч", "матча", "матчей")}" + if (b.matches > 0) " · ${pct(b.winrate)}" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().height(96.dp).onSizeChanged { w = it.width }.hoverTap(list, { p -> picked = p?.let { at(it.x) } }, { p -> picked = at(p.x) }),
+            horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom,
+        ) {
+            list.forEachIndexed { i, b ->
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (list.size <= 8 && b.matches > 0) Text(pct(b.winrate), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    val c = wrColor(b.winrate, b.matches).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.primary
+                    val shown = if (b.matches == 0) MaterialTheme.colorScheme.surfaceContainerHighest else if (picked == null || picked == i) c else c.copy(alpha = 0.45f)
+                    Box(Modifier.fillMaxWidth().height((2 + 74f * b.matches / maxN).dp).background(shown, RoundedCornerShape(4.dp)))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            list.forEachIndexed { i, b ->
+                Text(
+                    if (i % every == 0) b.label else "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun RankHistory(vm: AppViewModel, r: DlReport) {
-    // Только изменения значка: «Archon 3 → Archon 4 (12 мар)».
-    val changes = r.rankHistory.fold(mutableListOf<Pair<Long, Int>>()) { acc, p -> if (acc.lastOrNull()?.second != p.second) acc += p; acc }
+    // Только изменения значка: (время, значок, прежний значок).
+    val changes = buildList {
+        var prev: Int? = null
+        r.rankHistory.forEach { (t, b) -> if (b != prev) { add(Triple(t, b, prev)); prev = b } }
+    }
     if (changes.size < 2) return
-    SectionCard("Ранг") {
-        changes.takeLast(12).reversed().forEach { (t, b) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                Text(Deadlock.rankName(b) ?: "$b", Modifier.weight(1f))
-                Text(dayOf(vm, t * 1000), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MatchRow(vm: AppViewModel, r: DlReport, m: DlMatch) {
-    val hero = r.heroesById[m.heroId]
-    Row(
-        Modifier.fillMaxWidth().clickable { vm.platform.openUrl("https://statlocker.gg/match/${m.id}") }.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(Modifier.size(width = 4.dp, height = 32.dp).background(if (m.win) Win else Loss, RoundedCornerShape(2.dp)))
-        RemoteImage(vm, hero?.icon, hero?.name, Modifier.size(32.dp), RoundedCornerShape(6.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "${hero?.name ?: "Герой ${m.heroId}"} · ${if (m.win) "победа" else "поражение"}${if (m.ranked) " · рейтинг" else ""}",
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "${dayOf(vm, m.startS * 1000)} ${timeOf(vm, m.startS * 1000)} · ${dur(m.durationS.toLong())} · " +
-                    "${Fmt.grouped(m.netWorth.toLong())} душ · ур. ${m.level}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text("${m.kills}/${m.deaths}/${m.assists}", fontWeight = FontWeight.Medium)
-    }
-}
-
-
-private fun teamName(t: Int) = when (t) { 2 -> "Янтарь"; 3 -> "Сапфир"; else -> "Команда $t" }
-
-/**
- * Идущий матч: номер берётся из console.log игры, состав и счёт — из трансляции матча через deadlock-api.com.
- * После конца матча статистика ниже обновляется сама (API нужно пару минут, чтобы его забрать).
- */
-@Composable
-private fun LiveCard(vm: AppViewModel, me: Long, heroes: Map<Int, app.yearbook.collector.deadlock.DlHero>, onMatchEnded: () -> Unit) {
-    val match by vm.platform.deadlockMatch.collectAsState()
-    val noCondebug by vm.platform.deadlockNoCondebug.collectAsState()
-    val m = match
-    if (noCondebug) {
-        SectionCard("Live-карточка матча недоступна") {
-            Text("Deadlock запущен без параметра -condebug — игра не пишет лог, и Yearbook не видит ваш матч.", fontWeight = FontWeight.Medium)
-            EmptyHint("Steam → правой кнопкой по Deadlock → Свойства → Общие → Параметры запуска: допишите -condebug и перезапустите игру. Карточка появится сама в следующем матче.")
-            TextButton(onClick = { vm.platform.copyToClipboard("-condebug") }) { Text("Скопировать -condebug") }
-        }
-        return
-    }
-    if (m == null || (m.ended && vm.graph.clock.nowMs() - m.startedAtMs > 3 * 3600_000L)) {
-        if (vm.platform.deadlockLogFound == false) SectionCard("Live-карточка матча") {
-            EmptyHint("Чтобы видеть текущий матч, добавьте параметр запуска -condebug: Steam → Deadlock → Свойства → Параметры запуска. Игра начнёт писать console.log, по нему Yearbook узнаёт номер матча.")
-        }
-        return
-    }
-    var players by remember(m.matchId) { mutableStateOf<List<LivePlayer>>(emptyList()) }
-    var status by remember(m.matchId) { mutableStateOf<String?>("Подключаемся к трансляции матча…") }
-    var extra by remember(m.matchId) { mutableStateOf<Map<Long, LiveExtra>>(emptyMap()) }
-    var now by remember { mutableStateOf(vm.graph.clock.nowMs()) }
-    LaunchedEffect(Unit) { while (true) { now = vm.graph.clock.nowMs(); delay(15_000) } }
-    LaunchedEffect(m.matchId, m.ended) {
-        if (m.ended) {
-            delay(120_000); onMatchEnded(); return@LaunchedEffect
-        }
-        var stop = false
-        while (!stop) {
-            vm.graph.deadlockLive.stream(m.matchId).collect { e ->
-                when (e) {
-                    is LiveEvent.Status -> if (players.isEmpty()) status = e.message
-                    is LiveEvent.Players -> { players = e.players; status = null }
-                    is LiveEvent.Failed -> { status = e.message; stop = true }
+    SectionCard("История ранга") {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            changes.takeLast(14).reversed().forEach { (t, b, prev) ->
+                val up = prev?.let { b > it }
+                Column(
+                    Modifier.width(116.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    RemoteImage(vm, Deadlock.rankImage(b), null, Modifier.size(44.dp), contentScale = ContentScale.Fit)
+                    Text(
+                        when (up) { true -> "▲ "; false -> "▼ "; null -> "" } + (Deadlock.rankName(b) ?: "$b"), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                        color = when (up) { true -> DlWin; false -> DlLoss; null -> Color.Unspecified },
+                    )
+                    Text(dayOf(vm, t * 1000), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (!stop) delay(15_000) // поток оборвался — переподключаемся (тот же матч берётся из кэша сервиса)
         }
-    }
-    val known = players.map { it.accountId to it.heroId }
-    LaunchedEffect(m.matchId, known.size) {
-        if (known.size >= 2) extra = runCatching { withContext(Dispatchers.Default) { vm.graph.deadlock.liveExtra(me, known, m.matchId) } }.getOrDefault(extra)
-    }
-
-    SectionCard(if (m.ended) "Матч завершён" else "● Идёт матч") {
-        val minutes = ((now - m.startedAtMs) / 60_000).coerceAtLeast(0)
-        Text(
-            "Матч ${m.matchId}" + (if (!m.ended && m.startedAtMs > 0) " · с лобби прошло $minutes мин" else "") +
-                (if (m.ended) " · статистика ниже обновится через пару минут" else ""),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        status?.let { EmptyHint(it) }
-        if (players.isEmpty()) return@SectionCard
-        val myTeam = players.firstOrNull { it.accountId == me }?.team
-        val teams = players.groupBy { it.team }.toList().sortedBy { (t, _) -> if (t == myTeam) 0 else 1 }
-        val souls = teams.associate { (t, l) -> t to l.sumOf { it.netWorth } }
-        if (souls.size == 2) {
-            val (a, b) = teams.map { souls[it.first] ?: 0 }
-            val diff = a - b
-            Text(
-                "Души: ${teamName(teams[0].first)} ${Fmt.grouped(a.toLong())} — ${Fmt.grouped(b.toLong())} ${teamName(teams[1].first)}" +
-                    if (diff != 0) " (${if (diff > 0) "+" else "−"}${Fmt.grouped(kotlin.math.abs(diff).toLong())})" else "",
-                fontWeight = FontWeight.Medium, color = if (myTeam == null) Color.Unspecified else if (diff >= 0) Win else Loss,
-            )
-        }
-        teams.forEach { (team, list) ->
-            Text(
-                teamName(team) + if (team == myTeam) " — ваша команда" else "",
-                style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp),
-            )
-            list.sortedByDescending { it.netWorth }.forEach { p -> LivePlayerRow(vm, p, heroes[p.heroId], extra[p.accountId], p.accountId == me) }
-        }
-        EmptyHint("Трансляция идёт с задержкой Valve (~1–2 мин). Игрок появляется в списке после первого изменения его данных.")
     }
 }
 
 @Composable
-private fun LivePlayerRow(vm: AppViewModel, p: LivePlayer, hero: app.yearbook.collector.deadlock.DlHero?, x: LiveExtra?, isMe: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RemoteImage(vm, hero?.icon, hero?.name, Modifier.size(32.dp), RoundedCornerShape(6.dp))
+private fun MatchRow(vm: AppViewModel, r: DlReport, m: DlMatch, wide: Boolean) {
+    val hero = r.heroesById[m.heroId]
+    val c = if (m.win) DlWin else DlLoss
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.copy(alpha = 0.10f))
+            .clickable { vm.platform.openUrl("https://statlocker.gg/match/${m.id}") }.padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(width = 4.dp, height = 48.dp).background(c))
+        RemoteImage(vm, hero?.icon, hero?.name, Modifier.size(34.dp), RoundedCornerShape(8.dp))
         Column(Modifier.weight(1f)) {
+            Text(hero?.name ?: "#${m.heroId}", fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                (p.name.ifBlank { "#${p.accountId}" }) + (hero?.name?.let { " · $it" } ?: ""),
-                fontWeight = if (isMe) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                "${dayOf(vm, m.startS * 1000)}, ${timeOf(vm, m.startS * 1000)}" + if (m.ranked) " · рейтинг" else "",
+                style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            val bits = buildList {
-                Deadlock.rankName(x?.badge)?.let { add(it) }
-                if (x != null && x.heroMatches > 0) add("на герое ${x.heroMatches} · ${pct(x.heroWins.toDouble() / x.heroMatches)}")
-                if (x != null && !isMe && x.withYou > 0) add("с вами ${x.withYou}")
-                if (x != null && !isMe && x.againstYou > 0) add("против ${x.againstYou}")
-            }
-            if (bits.isNotEmpty()) Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text("${p.kills}/${p.deaths}/${p.assists}", fontWeight = FontWeight.Medium)
-            Text("${Fmt.grouped(p.netWorth.toLong())} душ · ур. ${p.level}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (wide) {
+            Text("${Fmt.grouped(m.netWorth.toLong())} душ", Modifier.width(100.dp), color = muted, textAlign = TextAlign.End, maxLines = 1)
+            Text(dur(m.durationS.toLong()), Modifier.width(80.dp), color = muted, textAlign = TextAlign.End, maxLines = 1)
         }
+        Text("${m.kills} / ${m.deaths} / ${m.assists}", Modifier.width(96.dp), fontWeight = FontWeight.Medium, textAlign = TextAlign.End, maxLines = 1)
+        Text(if (m.win) "Победа" else "Поражение", Modifier.width(88.dp), color = c, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End, maxLines = 1)
     }
 }

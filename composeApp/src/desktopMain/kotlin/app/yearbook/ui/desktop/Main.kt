@@ -148,10 +148,7 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     override val backupDir: String get() = File(DataDir.path, "backups").apply { mkdirs() }.absolutePath
     override fun deleteFile(path: String) { File(path).delete() }
     override fun openFolder(path: String) { runCatching { Desktop.getDesktop().open(File(path)) } }
-    override suspend fun findGachaUrl(): String? = withContext(Dispatchers.IO) {
-        // Берём ту игру, которую открывали последней: HoYo-кэш или лог Wuthering Waves.
-        GachaUrlFinder.find() ?: GachaUrlFinder.findWuwa()
-    }
+    override suspend fun findGachaUrls() = withContext(Dispatchers.IO) { GachaUrlFinder.findAll(steamRoots()) }
     override suspend fun pickTextFile(title: String, extension: String): String? = withContext(Dispatchers.IO) {
         val dialog = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
         dialog.setFilenameFilter { _, name -> name.endsWith(".$extension", ignoreCase = true) }
