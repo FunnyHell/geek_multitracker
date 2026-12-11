@@ -7,3 +7,6 @@ local.properties
 .DS_Store
 /captures
 keystore/
+
+# Секреты сервера
+deploy/.env

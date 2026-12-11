@@ -14,10 +14,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
@@ -172,6 +174,18 @@ class AccountService(
     }
 
     fun serverKey(name: String): String? = settings[KEY_PREFIX + name]
+
+    /** Запрос к своему серверу от имени вошедшего пользователя (друзья, профиль). Ошибка — текст ответа сервера. */
+    suspend fun authed(method: HttpMethod, path: String, body: String? = null): String {
+        val url = server ?: error("Войдите в аккаунт в настройках")
+        return check(
+            http.request(url + path) {
+                this.method = method
+                token()?.let { header("Authorization", "Bearer $it") }
+                if (body != null) { contentType(ContentType.Application.Json); setBody(body) }
+            },
+        )
+    }
 
     suspend fun logout() {
         server?.let { url -> runCatching { http.delete("$url/v1/auth/session") { token()?.let { header("Authorization", "Bearer $it") } } } }

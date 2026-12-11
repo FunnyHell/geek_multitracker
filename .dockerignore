@@ -1,0 +1,8 @@
+# Образу сервера нужен только он сам и сборка Gradle: всё остальное (Android, десктоп, ключи) — не в контекст.
+*
+!gradlew
+!gradle/
+!gradle.properties
+!relayServer/
+relayServer/build/
+relayServer/relay-data/

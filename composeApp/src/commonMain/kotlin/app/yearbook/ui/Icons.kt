@@ -23,6 +23,13 @@ object AppIcons {
             strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = block,
         ).build()
 
+    /** Двое: голова и плечи впереди, второй силуэт сзади. */
+    val Friends = icon("friends") {
+        moveTo(9f, 11f); arcTo(3.5f, 3.5f, 0f, true, true, 9f, 4f); arcTo(3.5f, 3.5f, 0f, true, true, 9f, 11f)
+        moveTo(2.5f, 20f); curveTo(2.5f, 16f, 5.5f, 14f, 9f, 14f); curveTo(12.5f, 14f, 15.5f, 16f, 15.5f, 20f)
+        moveTo(15f, 4.3f); arcTo(3.3f, 3.3f, 0f, false, true, 15f, 10.7f)
+        moveTo(17.5f, 14.3f); curveTo(19.8f, 15f, 21.5f, 16.8f, 21.5f, 20f)
+    }
     val Overview = icon("overview") {
         moveTo(4f, 20f); lineTo(4f, 12f); moveTo(10f, 20f); lineTo(10f, 6f); moveTo(16f, 20f); lineTo(16f, 10f)
         moveTo(21f, 20f); lineTo(21f, 4f); moveTo(2f, 21f); lineTo(22f, 21f)

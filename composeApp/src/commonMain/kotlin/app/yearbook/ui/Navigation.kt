@@ -24,6 +24,10 @@ sealed interface Entity {
     data object Deadlock : Entity
     /** Статистика другого игрока Deadlock. */
     data class DeadlockPlayer(val accountId: Long) : Entity
+    /** Друзья: заявки, список, свой профиль (на телефоне — из настроек аккаунта). */
+    data object Friends : Entity
+    /** Сравнение с другом. */
+    data class Friend(val nick: String) : Entity
     /** Страница общего поиска. */
     data class Search(val query: String = "") : Entity
 }

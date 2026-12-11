@@ -1,0 +1,87 @@
+package app.yearbook.social
+
+import app.yearbook.Settings
+import app.yearbook.account.AccountService
+import app.yearbook.auth.CredentialVault
+import app.yearbook.domain.ActivityCategory
+import app.yearbook.testing.JdbcSqlPort
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.runBlocking
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class SocialClientTest {
+
+    private fun period(label: String, games: List<ProfileItem>) = ProfilePeriod(
+        label, totalMs = 10 * 3_600_000L, activeDays = 5,
+        byCategory = mapOf(ActivityCategory.GAMES to 7 * 3_600_000L, ActivityCategory.MUSIC to 3 * 3_600_000L),
+        games = games, artists = listOf(ProfileItem("МУККА", 3_600_000L, 40)), tracks = emptyList(),
+        anime = listOf(ProfileItem("Frieren", 7_200_000L, 12, "https://cdn.example/f.jpg")), manga = emptyList(), watched = emptyList(),
+        plays = 40, animeEpisodes = 12, mangaChapters = 0,
+    )
+
+    @Test
+    fun profileRoundTripsAndFindsCommonItems() {
+        val p = SharedProfile(
+            "alice", 123L,
+            mapOf(SharedProfile.YEAR to period("2026 год", listOf(ProfileItem("Deadlock", 5_000_000L), ProfileItem("Hades II", 1_000L)))),
+            listOf(ProfileItem("Dota 2", 9_000_000L, 3)),
+        )
+        val back = SharedProfile.parse(p.toJson())
+        assertEquals(p, back, "профиль переживает JSON без потерь")
+        val common = commonItems(listOf(ProfileItem("deadlock", 1L), ProfileItem("Elden Ring", 2L)), back.periods.getValue(SharedProfile.YEAR).games)
+        assertEquals(listOf(CommonItem("deadlock", 1L, 5_000_000L)), common, "общее ищется без учёта регистра")
+    }
+
+    private class MemoryVault : CredentialVault {
+        private val m = mutableMapOf<String, ByteArray>()
+        override fun load(key: String) = m[key]
+        override fun save(key: String, value: ByteArray) { m[key] = value }
+        override fun delete(key: String) { m.remove(key) }
+    }
+
+    /**
+     * Сквозная проверка клиента против настоящего сервера. Запуск:
+     * YEARBOOK_E2E_SERVER=http://127.0.0.1:8090 ./gradlew :shared:desktopTest --tests '*SocialClientTest*'
+     */
+    @Test
+    fun endToEndAgainstRunningServer() = runBlocking {
+        val server = System.getenv("YEARBOOK_E2E_SERVER") ?: return@runBlocking
+        val http = HttpClient(OkHttp)
+        fun client(): Pair<AccountService, SocialService> {
+            val sql = JdbcSqlPort.withSchema()
+            val device = "dev-" + Random.nextInt(1_000_000)
+            val acc = AccountService(http, Settings(sql), MemoryVault()) { device }
+            return acc to SocialService(acc)
+        }
+        val tag = Random.nextInt(100_000, 999_999)
+        val (aAcc, a) = client()
+        val (bAcc, b) = client()
+        aAcc.register(server, "e2e_a$tag", "password-a-$tag")
+        bAcc.register(server, "e2e_b$tag", "password-b-$tag")
+
+        assertEquals(FriendStatus.OUTGOING, a.add("E2E_B$tag"))
+        assertEquals(listOf(FriendStatus.INCOMING), b.friends().map { it.status })
+        b.accept("e2e_a$tag")
+        assertEquals(listOf(FriendStatus.FRIEND), a.friends().map { it.status })
+
+        val profile = SharedProfile("e2e_b$tag", 1L, mapOf(SharedProfile.YEAR to period("2026 год", listOf(ProfileItem("Deadlock", 1L)))), emptyList())
+        b.publish(profile)
+        val seen = a.profile("e2e_b$tag")
+        assertEquals(profile.periods, seen.periods)
+        assertTrue(a.friends().single().profileUpdatedAt != null)
+
+        // Вход с другого «устройства» по тому же паролю видит тех же друзей.
+        val (cAcc, c) = client()
+        cAcc.login(server, "e2e_a$tag", "password-a-$tag")
+        assertEquals(listOf("e2e_b$tag"), c.friends().map { it.nick })
+
+        a.remove("e2e_b$tag")
+        assertTrue(runCatching { a.profile("e2e_b$tag") }.isFailure, "после удаления профиль закрыт")
+        b.unpublish()
+        http.close()
+    }
+}

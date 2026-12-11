@@ -68,6 +68,7 @@ enum class Destination(val title: String, val icon: ImageVector) {
     GACHA("Крутки", AppIcons.Gacha),
     HABITS("Привычки", AppIcons.Habits),
     WRAPPED("Итоги", AppIcons.Wrapped),
+    FRIENDS("Друзья", AppIcons.Friends),
     SETTINGS("Настройки", AppIcons.Settings),
 }
 
@@ -119,6 +120,7 @@ fun YearbookApp(vm: AppViewModel) {
             compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA, Destination.MOVIES) -> Destination.MEDIA
             !compact && destination == Destination.MEDIA -> Destination.MUSIC
             destination == Destination.GACHA && (compact || !gacha) -> Destination.GAMES
+            destination == Destination.FRIENDS && compact -> Destination.OVERVIEW
             else -> destination
         }
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -166,6 +168,7 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.GACHA -> app.yearbook.ui.screens.GachaScreen(vm, width)
                                 Destination.HABITS -> HabitsScreen(vm)
                                 Destination.WRAPPED -> WrappedScreen(vm, width)
+                                Destination.FRIENDS -> app.yearbook.ui.screens.FriendsScreen(vm, width)
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })
                             }
                         }

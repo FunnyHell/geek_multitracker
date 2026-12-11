@@ -24,6 +24,7 @@ import java.sql.DriverManager
  * Переменные окружения: RELAY_PORT (8090), RELAY_DATA (./relay-data), RELAY_RETENTION_DAYS (120),
  * RELAY_MAX_BLOB_MB (8), RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
  * (раздаются вошедшим пользователям вместо ключей, вшитых в приложение).
+ * Друзья и открытые профили — в [SocialStore] (accounts.db).
  */
 fun main() {
     val port = System.getenv("RELAY_PORT")?.toInt() ?: 8090
@@ -32,15 +33,18 @@ fun main() {
     store.prune(retentionDays = System.getenv("RELAY_RETENTION_DAYS")?.toInt() ?: 120)
     val maxBlob = (System.getenv("RELAY_MAX_BLOB_MB")?.toInt() ?: 8) * 1024 * 1024
     val accounts = AccountStore(File(dataDir, "accounts.db"))
+    val social = SocialStore(File(dataDir, "accounts.db"))
     val registration = System.getenv("RELAY_REGISTRATION") != "closed"
-    embeddedServer(CIO, port = port) { relay(store, maxBlob, accounts, registration) }.start(wait = true)
+    println("Yearbook server: порт $port, данные ${dataDir.absolutePath}, регистрация ${if (registration) "открыта" else "закрыта"}")
+    embeddedServer(CIO, port = port) { relay(store, maxBlob, accounts, registration, social) }.start(wait = true)
 }
 
 private val SPACE = Regex("^[0-9a-f]{32}$")
 
-fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true) {
+fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true, social: SocialStore? = null) {
     routing {
         accounts?.let { accounts(it, registration) }
+        if (accounts != null && social != null) social(accounts, social)
         post("/v1/spaces/{space}/blobs") {
             val space = call.parameters["space"].orEmpty()
             if (!SPACE.matches(space)) return@post call.respond(HttpStatusCode.BadRequest)

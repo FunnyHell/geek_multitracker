@@ -19,3 +19,10 @@ application {
     mainClass.set("app.yearbook.relay.RelayServerKt")
     applicationDefaultJvmArgs = listOf("-XX:+UseSerialGC", "-Xmx128m")
 }
+
+dependencies {
+    testImplementation(kotlin("test"))
+    testImplementation(libs.ktor.server.test.host)
+}
+
+tasks.test { useJUnitPlatform() }

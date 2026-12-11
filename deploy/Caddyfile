@@ -1,0 +1,5 @@
+# Caddy сам получит сертификат Let's Encrypt для YEARBOOK_DOMAIN (DNS домена должен смотреть на сервер).
+{$YEARBOOK_DOMAIN} {
+	encode gzip
+	reverse_proxy yearbook:8090
+}

@@ -1,0 +1,44 @@
+# Сервер Yearbook на VPS.
+#   cp .env.example .env   # домен, ключи; chmod 600 .env
+#   docker compose up -d --build
+# Данные — в томе yearbook-data (две SQLite-базы), сертификаты — в caddy-data.
+# Без домена (локальная проверка): docker compose up -d --build yearbook → http://localhost:8090
+
+services:
+  yearbook:
+    build:
+      context: ..
+      dockerfile: relayServer/Dockerfile
+    image: yearbook-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      RELAY_PORT: "8090"
+      RELAY_DATA: /data
+    volumes:
+      - yearbook-data:/data
+    # Наружу порт не открыт: снаружи только Caddy с TLS. Для проверки без Caddy — localhost.
+    ports:
+      - "127.0.0.1:8090:8090"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - yearbook
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      YEARBOOK_DOMAIN: ${YEARBOOK_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  yearbook-data:
+  caddy-data:
+  caddy-config:

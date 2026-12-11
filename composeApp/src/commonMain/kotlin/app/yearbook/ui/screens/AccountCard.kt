@@ -77,6 +77,7 @@ fun AccountCard(vm: AppViewModel) {
             EmptyHint("Данные шифруются на устройстве ключом, который знает только ваш пароль: сервер хранит шифротекст.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = { act { vm.platform.syncNow() } }) { Text("Синхронизировать") }
+                OutlinedButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Friends) }) { Text("Друзья →") }
                 TextButton(enabled = !busy, onClick = { act { account.logout(); vm.platform.reloadCollectors(); "Вы вышли из аккаунта" } }) { Text("Выйти") }
             }
             DeviceList(vm, v)

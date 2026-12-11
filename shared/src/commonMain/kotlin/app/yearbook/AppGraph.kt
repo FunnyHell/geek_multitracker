@@ -150,6 +150,7 @@ class AppGraph(
     /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
     /** Ключи внешних API: свой → встроенный → сервер. */
     val account by lazy { app.yearbook.account.AccountService(http, settings, vault) { identity.deviceId } }
+    val social by lazy { app.yearbook.social.SocialService(account) }
     val keys by lazy {
         app.yearbook.keys.KeyProvider(vault) { k ->
             when (k) {

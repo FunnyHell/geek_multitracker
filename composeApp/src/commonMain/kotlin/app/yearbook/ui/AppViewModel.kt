@@ -667,6 +667,59 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         checkNewApps()
     }
 
+    // ---------- Друзья ----------
+
+    /** Делиться ли статистикой с друзьями (по умолчанию нет). */
+    var shareWithFriends: Boolean
+        get() = graph.settings[app.yearbook.social.SocialService.SHARE] == "1"
+        set(v) { graph.settings[app.yearbook.social.SocialService.SHARE] = if (v) "1" else null }
+
+    val profilePublishedAt: Long? get() = graph.settings[app.yearbook.social.SocialService.PUBLISHED_AT]?.toLongOrNull()
+
+    /** Свой профиль в том виде, в каком его видят друзья: итоги текущего года и месяца плюс игры за всё время. */
+    suspend fun myProfile(): app.yearbook.social.SharedProfile = withContext(Dispatchers.Default) {
+        val now = graph.clock.nowMs()
+        val off = graph.clock.utcOffsetMinutes(now)
+        val d = Calendar.localDate(now, off)
+        val year = PeriodChoice.Year(d.year, off)
+        val month = PeriodChoice.Month(d.year, d.month, off)
+        app.yearbook.social.SharedProfile(
+            nick = graph.account.nick.orEmpty(), updatedAt = now,
+            periods = mapOf(
+                app.yearbook.social.SharedProfile.YEAR to app.yearbook.social.ProfilePeriod.from(year.label(), compute(year).stats),
+                app.yearbook.social.SharedProfile.MONTH to app.yearbook.social.ProfilePeriod.from(month.label(), compute(month).stats),
+            ),
+            allTimeGames = loadAllTimeGames().take(30).map { app.yearbook.social.ProfileItem(it.name, it.valueMs, it.count, it.imageUrl) },
+        )
+    }
+
+    suspend fun publishProfile(): String {
+        graph.social.publish(myProfile())
+        graph.settings[app.yearbook.social.SocialService.PUBLISHED_AT] = graph.clock.nowMs().toString()
+        return "Профиль для друзей обновлён"
+    }
+
+    /** Включить или выключить «Делиться с друзьями»: выключение снимает профиль с сервера. */
+    suspend fun setSharing(on: Boolean): String {
+        if (on) { shareWithFriends = true; return publishProfile() }
+        shareWithFriends = false
+        graph.social.unpublish()
+        graph.settings[app.yearbook.social.SocialService.PUBLISHED_AT] = null
+        return "Друзья больше не видят вашу статистику"
+    }
+
+    init {
+        // Профиль для друзей обновляется сам, не чаще раза в 30 минут, пока включено «Делиться».
+        io {
+            delay(90_000)
+            while (true) { // отменяется вместе с viewModelScope на delay
+                val last = profilePublishedAt ?: 0L
+                if (shareWithFriends && graph.account.loggedIn && graph.clock.nowMs() - last > 30 * 60_000L) runCatching { publishProfile() }
+                delay(10 * 60_000L)
+            }
+        }
+    }
+
     private fun io(block: suspend () -> Unit) {
         viewModelScope.launch(Dispatchers.Default) { block() }
     }
