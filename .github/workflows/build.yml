@@ -1,0 +1,142 @@
+# Сборки Yearbook: Android (APK), Windows (MSI + переносной zip), Linux (deb, rpm, tar.gz).
+# На каждый push в main и в pull request — файлы сборки (artifacts); на тег vX.Y.Z — общий релиз на GitHub.
+# Секреты: YEARBOOK_KEYSTORE_BASE64, YEARBOOK_SIGNING_PASSWORD, YEARBOOK_SPOTIFY_CLIENT_ID, YEARBOOK_MAL_CLIENT_ID.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Встроенные Client ID (их читает generateBuiltInKeys); в pull request из форков пусты.
+  YEARBOOK_SPOTIFY_CLIENT_ID: ${{ secrets.YEARBOOK_SPOTIFY_CLIENT_ID }}
+  YEARBOOK_MAL_CLIENT_ID: ${{ secrets.YEARBOOK_MAL_CLIENT_ID }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Версия
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="1.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+
+      - name: Подпись из секретов
+        env:
+          KEYSTORE: ${{ secrets.YEARBOOK_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.YEARBOOK_SIGNING_PASSWORD }}
+        run: |
+          : > local.properties
+          if [ -n "$KEYSTORE" ] && [ -n "$PASSWORD" ]; then
+            mkdir -p keystore
+            echo "$KEYSTORE" | base64 -d > keystore/yearbook-release.jks
+            echo "yearbook.signing.storeFile=keystore/yearbook-release.jks" >> local.properties
+            echo "yearbook.signing.password=$PASSWORD" >> local.properties
+          else
+            echo "::warning::Секретов подписи нет — APK будет неподписанным"
+          fi
+
+      - name: Сборка
+        run: >
+          ./gradlew :androidApp:assembleRelease --console=plain
+          -Pyearbook.versionCode=${{ steps.ver.outputs.code }}
+          -Pyearbook.versionName=${{ steps.ver.outputs.name }}
+
+      - name: Файлы
+        run: |
+          mkdir -p dist
+          cp "$(ls androidApp/build/outputs/apk/release/*.apk | head -1)" "dist/yearbook-${{ steps.ver.outputs.name }}-android.apk"
+          rm -rf keystore local.properties
+
+      - uses: actions/upload-artifact@v4
+        with: { name: yearbook-android, path: dist/* }
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            tasks: ":composeApp:packageMsi"
+          - os: ubuntu-latest
+            platform: linux-x64
+            tasks: ":composeApp:packageDeb :composeApp:packageRpm"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Тулчейн Kotlin/Native (~1 ГБ) — в кэш, иначе каждая сборка качает его заново.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Пакеты Linux для демона и упаковки
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libsqlite3-dev rpm fakeroot
+
+      - name: Версия
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="1.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Сборка
+        shell: bash
+        run: ./gradlew ${{ matrix.tasks }} :composeApp:createDistributable --console=plain -Pyearbook.versionName=${{ steps.ver.outputs.name }}
+
+      - name: Файлы
+        shell: bash
+        run: |
+          base="yearbook-${{ steps.ver.outputs.name }}-${{ matrix.platform }}"
+          out=composeApp/build/compose/out/main
+          mkdir -p dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp $out/msi/*.msi "dist/$base.msi"
+            (cd $out/app && 7z a -tzip "$GITHUB_WORKSPACE/dist/$base-portable.zip" yearbook-ui > /dev/null)
+          else
+            cp $out/deb/*.deb "dist/$base.deb"
+            cp $out/rpm/*.rpm "dist/$base.rpm"
+            tar -czf "dist/$base.tar.gz" -C $out/app yearbook-ui
+          fi
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with: { name: 'yearbook-${{ matrix.platform }}', path: dist/* }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Yearbook $GITHUB_REF_NAME" --generate-notes
