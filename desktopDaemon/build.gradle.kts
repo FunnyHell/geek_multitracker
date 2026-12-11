@@ -60,7 +60,8 @@ kotlin {
     }
     linuxX64 {
         setupDaemon("dbus")
-        binaries.all { linkerOpts("-L/usr/lib/x86_64-linux-gnu", "-ldbus-1", "--allow-shlib-undefined") }
+        // SQLite и D-Bus — системные (libsqlite3-dev, libdbus-1-dev при сборке; в рантайме есть в любом дистрибутиве).
+        binaries.all { linkerOpts("-L/usr/lib/x86_64-linux-gnu", "-L/usr/lib64", "-ldbus-1", "-lsqlite3", "--allow-shlib-undefined") }
     }
 
     applyDefaultHierarchyTemplate()
