@@ -38,7 +38,7 @@ private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
 class LinuxHost : NativeHost {
     private val home = env("HOME") ?: "/tmp"
-    override val dataDir: String = (env("XDG_DATA_HOME") ?: "$home/.local/share") + "/yearbook"
+    override val dataDir: String = isolatedDataDir() ?: ((env("XDG_DATA_HOME") ?: "$home/.local/share") + "/yearbook")
     private val exePath = readLink("/proc/self/exe") ?: "yearbook-daemon"
     private val exeDir = exePath.substringBeforeLast('/')
 

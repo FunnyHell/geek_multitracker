@@ -112,7 +112,7 @@ actual fun createNativeHost(): NativeHost = WindowsHost()
 /** Win32: Toolhelp32 + EnumWindows, DPAPI, значок через Shell_NotifyIconW, автозапуск через HKCU\…\Run. */
 class WindowsHost : NativeHost {
 
-    override val dataDir: String = (getenv("LOCALAPPDATA")?.toKString() ?: "C:\\Users\\Public") + "\\Yearbook"
+    override val dataDir: String = isolatedDataDir() ?: ((getenv("LOCALAPPDATA")?.toKString() ?: "C:\\Users\\Public") + "\\Yearbook")
 
     private val exePath: String = memScoped {
         val buf = allocArray<UShortVar>(MAX_PATH * 2)

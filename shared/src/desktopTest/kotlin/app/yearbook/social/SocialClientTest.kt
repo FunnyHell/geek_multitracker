@@ -85,3 +85,27 @@ class SocialClientTest {
         http.close()
     }
 }
+
+class SocialCompareTest {
+    private fun p(games: List<ProfileItem>, hours: List<Long> = List(24) { 0L }) = ProfilePeriod(
+        "x", 0, 0, emptyMap(), games, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0, 0, 0, hours = hours,
+    )
+
+    @Test
+    fun tasteMatchStreakPeakAndSuggestions() {
+        val a = listOf(ProfileItem("Deadlock", 60), ProfileItem("Hades", 40))
+        val b = listOf(ProfileItem("deadlock", 30), ProfileItem("Dota 2", 70))
+        assertEquals(0.3, tasteMatch(a, b)!!, 1e-9, "общее — минимум долей: min(0.6, 0.3)")
+        assertEquals(1.0, tasteMatch(a, a)!!, 1e-9)
+        assertEquals(null, tasteMatch(a, emptyList()))
+        assertEquals(listOf("Dota 2"), suggestions(a, b).map { it.name })
+        assertEquals(3, ProfilePeriod.longestStreak(mapOf(1L to 5L, 2L to 5L, 3L to 5L, 5L to 1L, 6L to 0L, 7L to 3L)))
+        assertEquals(22, peakHour(List(24) { if (it == 22) 9L else 1L }))
+        val m = tasteMatch(p(a), p(b))
+        assertEquals(listOf("Игры"), m.byTopic.map { it.first })
+        val back = SharedProfile.parse(SharedProfile("n", 1, mapOf("year" to p(a, List(24) { it.toLong() }).copy(months = mapOf(202601 to 5L), longestStreak = 4)), emptyList()).toJson())
+        assertEquals(4, back.periods.getValue("year").longestStreak)
+        assertEquals(mapOf(202601 to 5L), back.periods.getValue("year").months)
+        assertEquals(23L, back.periods.getValue("year").hours[23])
+    }
+}

@@ -3,6 +3,7 @@ package app.yearbook.social
 import app.yearbook.account.AccountService
 import app.yearbook.analytics.PeriodStats
 import app.yearbook.analytics.Ranked
+import app.yearbook.core.Calendar
 import app.yearbook.domain.ActivityCategory
 import app.yearbook.net.get
 import app.yearbook.net.list
@@ -37,7 +38,22 @@ data class ProfilePeriod(
     val plays: Int,
     val animeEpisodes: Int,
     val mangaChapters: Int,
+    val gameGenres: List<ProfileItem> = emptyList(),
+    val musicGenres: List<ProfileItem> = emptyList(),
+    val animeGenres: List<ProfileItem> = emptyList(),
+    /** Время по часам суток (24 значения, сумма за период) — без дат. */
+    val hours: List<Long> = emptyList(),
+    /** По дням недели, пн…вс. */
+    val weekdays: List<Long> = emptyList(),
+    /** Итог по месяцам: ключ year*100+month. */
+    val months: Map<Int, Long> = emptyMap(),
+    /** Самая длинная серия дней подряд с активностью. */
+    val longestStreak: Int = 0,
+    val peakDayMs: Long = 0,
 ) {
+    val musicMs: Long get() = byCategory[ActivityCategory.MUSIC] ?: 0
+    val gamesMs: Long get() = byCategory[ActivityCategory.GAMES] ?: 0
+
     companion object {
         const val TOP = 15
 
@@ -57,7 +73,25 @@ data class ProfilePeriod(
             plays = s.playCount + s.ytmPlays,
             animeEpisodes = s.animeEpisodes,
             mangaChapters = s.mangaChapters,
+            gameGenres = s.gameGenres.items(8),
+            musicGenres = s.musicGenres.items(8),
+            animeGenres = s.animeGenres.items(8),
+            hours = List(24) { h -> s.heatmap.sumOf { it[h] } },
+            weekdays = s.heatmap.map { it.sum() },
+            months = s.byDay.entries.groupBy { (d, _) -> Calendar.fromEpochDay(d).let { it.year * 100 + it.month } }
+                .mapValues { (_, v) -> v.sumOf { it.value } }.filterValues { it > 0 },
+            longestStreak = longestStreak(s.byDay),
+            peakDayMs = s.peakDay?.second ?: 0,
         )
+
+        fun longestStreak(byDay: Map<Long, Long>): Int {
+            var best = 0; var run = 0; var prev = Long.MIN_VALUE
+            for (d in byDay.filterValues { it > 0 }.keys.sorted()) {
+                run = if (d == prev + 1) run + 1 else 1
+                best = maxOf(best, run); prev = d
+            }
+            return best
+        }
     }
 }
 
@@ -98,6 +132,12 @@ data class SharedProfile(val nick: String, val updatedAt: Long, val periods: Map
             plays = (p["plays"].long ?: 0).toInt(),
             animeEpisodes = (p["animeEpisodes"].long ?: 0).toInt(),
             mangaChapters = (p["mangaChapters"].long ?: 0).toInt(),
+            gameGenres = items(p["gameGenres"]), musicGenres = items(p["musicGenres"]), animeGenres = items(p["animeGenres"]),
+            hours = p["hours"].list.map { it.long ?: 0 },
+            weekdays = p["weekdays"].list.map { it.long ?: 0 },
+            months = (p["months"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> k.toIntOrNull()?.let { m -> v.long?.let { m to it } } }.toMap(),
+            longestStreak = (p["longestStreak"].long ?: 0).toInt(),
+            peakDayMs = p["peakDayMs"].long ?: 0,
         )
 
         private fun List<ProfileItem>.json(): JsonArray = buildJsonArray {
@@ -110,6 +150,10 @@ data class SharedProfile(val nick: String, val updatedAt: Long, val periods: Map
             put("games", games.json()); put("artists", artists.json()); put("tracks", tracks.json())
             put("anime", anime.json()); put("manga", manga.json()); put("watched", watched.json())
             put("plays", plays); put("animeEpisodes", animeEpisodes); put("mangaChapters", mangaChapters)
+            put("gameGenres", gameGenres.json()); put("musicGenres", musicGenres.json()); put("animeGenres", animeGenres.json())
+            put("hours", JsonArray(hours.map { JsonPrimitive(it) })); put("weekdays", JsonArray(weekdays.map { JsonPrimitive(it) }))
+            put("months", JsonObject(months.entries.associate { (k, v) -> k.toString() to JsonPrimitive(v) }))
+            put("longestStreak", longestStreak); put("peakDayMs", peakDayMs)
         }
     }
 }
@@ -122,6 +166,63 @@ fun commonItems(mine: List<ProfileItem>, theirs: List<ProfileItem>): List<Common
     val other = theirs.associateBy { key(it.name) }
     return mine.mapNotNull { m -> other[key(m.name)]?.let { CommonItem(m.name, m.ms, it.ms) } }
         .sortedByDescending { minOf(it.mineMs, it.theirsMs) }
+}
+
+/**
+ * Совместимость вкусов 0..1: доли времени в двух топах, сумма минимумов по общим позициям.
+ * 1 — одинаковые топы в одинаковых пропорциях, 0 — ничего общего.
+ */
+fun tasteMatch(a: List<ProfileItem>, b: List<ProfileItem>): Double? {
+    fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    fun shares(l: List<ProfileItem>): Map<String, Double> {
+        val total = l.sumOf { it.ms }.takeIf { it > 0 } ?: return emptyMap()
+        return l.groupBy { key(it.name) }.mapValues { (_, v) -> v.sumOf { it.ms }.toDouble() / total }
+    }
+    val sa = shares(a); val sb = shares(b)
+    if (sa.isEmpty() || sb.isEmpty()) return null
+    return sa.entries.sumOf { (k, v) -> minOf(v, sb[k] ?: 0.0) }
+}
+
+/** Совместимость по разделам и общая (среднее по разделам, где есть данные у обоих). */
+data class TasteMatch(val byTopic: List<Pair<String, Double>>, val overall: Double?)
+
+fun tasteMatch(mine: ProfilePeriod, theirs: ProfilePeriod): TasteMatch {
+    val topics = listOf(
+        "Игры" to tasteMatch(mine.games, theirs.games),
+        "Жанры игр" to tasteMatch(mine.gameGenres, theirs.gameGenres),
+        "Артисты" to tasteMatch(mine.artists, theirs.artists),
+        "Жанры музыки" to tasteMatch(mine.musicGenres, theirs.musicGenres),
+        "Аниме" to tasteMatch(mine.anime, theirs.anime),
+        "Жанры аниме" to tasteMatch(mine.animeGenres, theirs.animeGenres),
+        "Фильмы и сериалы" to tasteMatch(mine.watched, theirs.watched),
+    ).mapNotNull { (t, v) -> v?.let { t to it } }
+    return TasteMatch(topics, topics.takeIf { it.isNotEmpty() }?.map { it.second }?.average())
+}
+
+/** Строка «кто больше»: значения и как показать. */
+data class Duel(val title: String, val mine: Long, val theirs: Long, val isTime: Boolean)
+
+fun duels(m: ProfilePeriod, t: ProfilePeriod): List<Duel> = listOf(
+    Duel("Всего", m.totalMs, t.totalMs, true),
+    Duel("Активных дней", m.activeDays.toLong(), t.activeDays.toLong(), false),
+    Duel("Серия дней подряд", m.longestStreak.toLong(), t.longestStreak.toLong(), false),
+    Duel("Рекорд за день", m.peakDayMs, t.peakDayMs, true),
+    Duel("Игры", m.gamesMs, t.gamesMs, true),
+    Duel("Музыка", m.musicMs, t.musicMs, true),
+    Duel("Прослушиваний", m.plays.toLong(), t.plays.toLong(), false),
+    Duel("Серий аниме", m.animeEpisodes.toLong(), t.animeEpisodes.toLong(), false),
+    Duel("Глав манги", m.mangaChapters.toLong(), t.mangaChapters.toLong(), false),
+    Duel("Фильмы и сериалы", m.byCategory[ActivityCategory.MOVIES] ?: 0, t.byCategory[ActivityCategory.MOVIES] ?: 0, true),
+).filter { it.mine > 0 || it.theirs > 0 }
+
+/** Пик активности: час суток с наибольшим временем, null — данных нет. */
+fun peakHour(hours: List<Long>): Int? = hours.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0 }?.index
+
+/** Что посоветует друг: его топ, которого нет у вас. */
+fun suggestions(mine: List<ProfileItem>, theirs: List<ProfileItem>, n: Int = 5): List<ProfileItem> {
+    fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    val have = mine.mapTo(HashSet()) { key(it.name) }
+    return theirs.filter { key(it.name) !in have }.take(n)
 }
 
 enum class FriendStatus { FRIEND, INCOMING, OUTGOING }

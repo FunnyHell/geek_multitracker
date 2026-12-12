@@ -1,0 +1,68 @@
+# Yearbook — заметки для Claude
+
+Персональный трекер активности: игры, музыка, аниме и манга, фильмы, привычки. Итоги года, друзья.
+Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md),
+сервер: [docs/SERVER.md](docs/SERVER.md), план и статус: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+Пользователь пишет по-русски. UI, комментарии, KDoc и документация — на русском. Коммиты — на английском.
+
+## Модули
+
+- `:shared` — домен, SQLDelight-схема (`shared/src/commonMain/sqldelight`), синхронизация, коллекторы, аналитика
+  (`analytics/Stats.kt`, `PeriodStats`), аккаунт (`account/Account.kt`), друзья (`social/Social.kt`). Граф зависимостей — `AppGraph.kt`.
+- `:composeApp` — UI (общий для ПК и Android) + десктопная точка входа `desktopMain/.../ui/desktop/Main.kt`.
+- `:androidApp` — Android-оболочка: WorkManager, таймер, виджеты.
+- `:desktopDaemon` — Kotlin/Native (mingwX64, linuxX64): трей, сбор процессов, синхронизация, хранилище секретов,
+  локальный HTTP API для UI (порт и токен в `daemon.lock`). UI без демона не может читать секреты (`DaemonVault`).
+- `:relayServer` — Ktor CIO на JVM 21: аккаунты, E2E-синхронизация, друзья и профили (`Social.kt`), раздача ключей.
+
+## Как устроен UI
+
+- Разделы — `enum Destination` в `ui/App.kt`. На телефоне меньше разделов, остальное — через сущности.
+- Страницы сущностей (игра, артист, друг, поиск…) — `sealed interface Entity` в `ui/Navigation.kt`,
+  маршрутизация в `ui/screens/EntityPages.kt` через `EntityScaffold`. Открыть: `vm.nav.open(Entity.X(...))`.
+- Иконки — свои векторы в `ui/Icons.kt` (`AppIcons`), без material-icons.
+- Общие элементы: `SectionCard`, `EmptyHint`, `StatusMessage`, `RankList` (charts), `Fmt` (часы, даты, падежи: `Fmt.plural`),
+  `CategoryColors.of(...)`, `NumberStyle`.
+- Состояние и действия — `AppViewModel` (`graph`, `platform`, `compute(PeriodChoice)`, `io { }`).
+- Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
+
+## Сборка и проверки (Windows, PowerShell или Git Bash)
+
+```bash
+./gradlew :shared:desktopTest                      # ядро: JVM + настоящий SQLite
+./gradlew :relayServer:test                        # API сервера (ktor testApplication)
+./gradlew :composeApp:compileKotlinDesktop         # быстрая проверка UI
+./gradlew :androidApp:assembleDebug
+./gradlew :composeApp:createDistributable          # → composeApp/build/compose/out/main/app/yearbook-ui
+./gradlew :composeApp:installDesktop               # ставит в %LOCALAPPDATA%\Programs\Yearbook (закрывает демон)
+```
+
+- **Прокси.** В окружении `HTTPS_PROXY=http://127.0.0.1:10809`, а JVM Gradle его сам не берёт: скачивание зависимостей
+  виснет по таймауту. Добавляйте `-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=10809 "-Dhttp.nonProxyHosts=localhost|127.0.0.1"`.
+- Системная Java — 17. Серверу нужна 21: `~/.gradle/jdks/jetbrains_s_r_o_-21-amd64-windows.2/bin/java.exe`.
+  Запуск без скриптов: `java -cp "relayServer/build/install/relayServer/lib/*" app.yearbook.relay.RelayServerKt`
+  (`RELAY_PORT`, `RELAY_DATA`). `relayServer.bat` с JAVA_HOME из Git Bash не работает.
+- Сквозной тест клиента против живого сервера:
+  `YEARBOOK_E2E_SERVER=http://127.0.0.1:8091 ./gradlew :shared:desktopTest --tests '*SocialClientTest*'`.
+- Docker: `docker build -f relayServer/Dockerfile .` (из корня). Compose и Caddy — `deploy/`. Docker Desktop обычно выключен.
+  Пути внутри контейнера в Git Bash: `MSYS_NO_PATHCONV=1`.
+- CI: `.github/workflows/build.yml` — Android APK, Windows MSI и zip, Linux deb/rpm/tar.gz, сервер (тесты, образ).
+  Тег `vX.Y.Z` → релиз на GitHub и образ в `ghcr.io/funnyhell/yearbook-server`. Релизы — только по просьбе пользователя.
+
+## Правила
+
+- **Не трогать рабочую установку пользователя.** Установленное приложение живёт в `%LOCALAPPDATA%\Programs\Yearbook`,
+  данные — в `%LOCALAPPDATA%\Yearbook`, демон в трее работает постоянно. Не останавливать и не перезапускать его без
+  явной просьбы. `installDesktop` закрывает демон — только когда попросили.
+- **Проверка сборки и демо — в отдельной копии:** `YEARBOOK_DATA_DIR=<папка>`. UI и демон тогда берут данные оттуда,
+  демон не трогает автозапуск в реестре, не открывает порт синхронизации и не объявляет себя в сети.
+  Копию базы снимать через SQLite backup (только чтение), папку `vault` не копировать.
+- **Репозиторий публичный** (github.com/FunnyHell/geek_multitracker). Не коммитить `local.properties`, `keystore/`,
+  `deploy/.env` и ключи. Не выводить значения секретов в лог (пароль подписи лежит в `local.properties`).
+  Секреты CI: `YEARBOOK_KEYSTORE_BASE64`, `YEARBOOK_SIGNING_PASSWORD`, `YEARBOOK_SPOTIFY_CLIENT_ID`, `YEARBOOK_MAL_CLIENT_ID`.
+- Встроенные Client ID попадают в сборку через `generateBuiltInKeys` (из `local.properties` или переменных окружения).
+- Ветка `main`, push — только когда пользователь попросил.
+- Новые поля профиля для друзей — `ProfilePeriod` в `shared/.../social/Social.kt`. Старые клиенты должны читать новые
+  профили: у новых полей нужны значения по умолчанию, JSON парсится мягко. Что уходит друзьям, перечислено в тексте
+  переключателя «Делиться» (`FriendsScreen.kt`) и в docs/SERVER.md. При изменении состава обновлять оба места.

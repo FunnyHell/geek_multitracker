@@ -24,8 +24,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Отдельная копия данных (демо, проверка сборки рядом с основной установкой): переменная `YEARBOOK_DATA_DIR`.
+ * Такой демон не трогает автозапуск, не открывает порт синхронизации и не объявляет себя в локальной сети.
+ */
+@OptIn(ExperimentalForeignApi::class)
+fun isolatedDataDir(): String? = platform.posix.getenv("YEARBOOK_DATA_DIR")?.toKString()?.takeIf { it.isNotBlank() }
 
 /**
  * Фоновый сервис-коллектор. Живёт в трее, держит БД, коллекторы, синхронизацию и локальный API для UI.
@@ -79,10 +88,12 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
 
     suspend fun start(token: String): Int {
         startCollectors()
-        sync.startServer()
-        LanDiscovery(Announcement(graph.identity.deviceId, graph.deviceName, Announcement.DEFAULT_SYNC_PORT)).also { d ->
-            d.start(scope)
-            scope.launch { d.found.collect { (a, h) -> sync.onAnnouncement(a, h) } }
+        if (isolatedDataDir() == null) {
+            sync.startServer()
+            LanDiscovery(Announcement(graph.identity.deviceId, graph.deviceName, Announcement.DEFAULT_SYNC_PORT)).also { d ->
+                d.start(scope)
+                scope.launch { d.found.collect { (a, h) -> sync.onAnnouncement(a, h) } }
+            }
         }
         scope.launch(Dispatchers.IO) {
             delay(30.seconds)
@@ -200,7 +211,10 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         host.stopTray()
     }
 
-    fun applyAutostart() = host.setAutostart(graph.settings.flag(Settings.AUTOSTART, default = true))
+    fun applyAutostart() {
+        if (isolatedDataDir() != null) return // автозапуск принадлежит основной установке
+        host.setAutostart(graph.settings.flag(Settings.AUTOSTART, default = true))
+    }
 
     /**
      * Новые установленные программы → уведомление. Окно при открытии предложит отметить их (игра / привычка / не отслеживать):

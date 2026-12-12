@@ -44,9 +44,12 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-/** Каталог данных, общий с демоном. */
+/** Каталог данных, общий с демоном. `YEARBOOK_DATA_DIR` — отдельная копия (демо, проверка сборки). */
 object DataDir {
+    val isolated: String? = System.getenv("YEARBOOK_DATA_DIR")?.takeIf { it.isNotBlank() }
+
     val path: File by lazy {
+        isolated?.let { return@lazy File(it).apply { mkdirs() } }
         val os = System.getProperty("os.name").lowercase()
         val base = when {
             os.contains("win") -> File(System.getenv("LOCALAPPDATA") ?: (System.getProperty("user.home") + "\\AppData\\Local"), "Yearbook")
@@ -232,7 +235,7 @@ fun main() {
                 close()
             },
             state = state,
-            title = "Yearbook",
+            title = DataDir.isolated?.let { "Yearbook · ${File(it).name}" } ?: "Yearbook",
             icon = appIcon,
         ) {
             window.minimumSize = java.awt.Dimension(380, 560)

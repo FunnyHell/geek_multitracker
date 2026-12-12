@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +57,10 @@ import app.yearbook.social.ProfileItem
 import app.yearbook.social.ProfilePeriod
 import app.yearbook.social.SharedProfile
 import app.yearbook.social.commonItems
+import app.yearbook.social.duels
+import app.yearbook.social.peakHour
+import app.yearbook.social.suggestions
+import app.yearbook.social.tasteMatch
 import app.yearbook.ui.AppViewModel
 import app.yearbook.ui.EmptyHint
 import app.yearbook.ui.Entity
@@ -123,8 +128,8 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
                 Column(Modifier.weight(1f)) {
                     Text("Делиться статистикой с друзьями", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Итоги текущего года и месяца: часы по разделам, топы игр, артистов, аниме, манги и фильмов. " +
-                            "Без истории по дням и времени. Видят только подтверждённые друзья.",
+                        "Итоги текущего года и месяца: часы по разделам, топы и жанры игр, артистов, аниме, манги и фильмов, " +
+                            "время по часам суток и дням недели, итоги по месяцам. Без дат и истории сессий. Видят только подтверждённые друзья.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -219,7 +224,7 @@ private fun FriendRow(vm: AppViewModel, f: Friend, busy: Boolean, onRemove: () -
 
 // ---------------------------------------------------------------- Сравнение с другом
 
-/** Сравнение с другом: итоги, разделы, общее и его топы. */
+/** Сравнение с другом: итоги, разделы, общее и топы друга. */
 @Composable
 fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
     var theirs by remember(nick) { mutableStateOf<SharedProfile?>(null) }
@@ -254,11 +259,20 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
         if (tp == null) { EmptyHint("За этот период данных нет."); return@Column }
         val wide = width != WidthClass.COMPACT
         Totals(nick, mp, tp)
+        if (mp != null) {
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Match(nick, mp, tp, Modifier.weight(1f))
+                Duels(nick, mp, tp, Modifier.weight(1f))
+            } else { Match(nick, mp, tp); Duels(nick, mp, tp) }
+        }
         Categories(nick, mp, tp)
         val common = listOfNotNull(
             Triple("Игры", ActivityCategory.GAMES, commonItems(mp?.games.orEmpty(), tp.games)),
+            Triple("Жанры игр", ActivityCategory.GAMES, commonItems(mp?.gameGenres.orEmpty(), tp.gameGenres)),
             Triple("Артисты", ActivityCategory.MUSIC, commonItems(mp?.artists.orEmpty(), tp.artists)),
+            Triple("Жанры музыки", ActivityCategory.MUSIC, commonItems(mp?.musicGenres.orEmpty(), tp.musicGenres)),
             Triple("Аниме", ActivityCategory.ANIME, commonItems(mp?.anime.orEmpty(), tp.anime)),
+            Triple("Жанры аниме", ActivityCategory.ANIME, commonItems(mp?.animeGenres.orEmpty(), tp.animeGenres)),
             Triple("Манга", ActivityCategory.MANGA, commonItems(mp?.manga.orEmpty(), tp.manga)),
             Triple("Фильмы и сериалы", ActivityCategory.MOVIES, commonItems(mp?.watched.orEmpty(), tp.watched)),
         ).filter { it.third.isNotEmpty() }
@@ -266,6 +280,9 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
             if (common.isEmpty()) EmptyHint(if (mp == null) "Считаем вашу статистику…" else "Пересечений в топах за этот период нет.")
             common.forEach { (title, cat, items) -> CommonBlock(title, CategoryColors.of(cat), nick, items) }
         }
+        if (mp != null) Suggestions(nick, mp, tp)
+        if (tp.hours.any { it > 0 }) Rhythm(nick, mp, tp)
+        if (key == SharedProfile.YEAR && tp.months.size > 1) Months(nick, mp, tp)
         val tops = listOf(
             Triple("Игры", ActivityCategory.GAMES, tp.games), Triple("Артисты", ActivityCategory.MUSIC, tp.artists),
             Triple("Аниме", ActivityCategory.ANIME, tp.anime), Triple("Манга", ActivityCategory.MANGA, tp.manga),
@@ -348,5 +365,194 @@ private fun CommonBlock(title: String, color: Color, nick: String, items: List<C
             Text("вы ${Fmt.hours(c.mineMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("$nick ${Fmt.hours(c.theirsMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
+    }
+}
+
+// ---------------------------------------------------------------- Подробные сравнения
+
+private val Me = Color(0xFF6C8EF5)
+private val Them = Color(0xFFF59E5C)
+
+@Composable
+private fun Legend(nick: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf("Вы" to Me, nick to Them).forEach { (who, c) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(10.dp).background(c, CircleShape))
+                Text(who, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+private fun percent(v: Double) = "${(v * 100).toInt()}%"
+
+/** Совместимость вкусов: общая цифра и по разделам. */
+@Composable
+private fun Match(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod, modifier: Modifier = Modifier) {
+    val m = tasteMatch(mine, theirs)
+    SectionCard("Совместимость вкусов", modifier) {
+        val overall = m.overall
+        if (overall == null) { EmptyHint("Пока не с чем сравнить: топы пустые у кого-то из вас."); return@SectionCard }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(percent(overall), style = NumberStyle, color = MaterialTheme.colorScheme.primary)
+            Text(
+                when {
+                    overall >= 0.5 -> "почти одно и то же"
+                    overall >= 0.25 -> "много общего"
+                    overall >= 0.08 -> "есть пересечения"
+                    else -> "очень разные вкусы"
+                },
+                Modifier.padding(bottom = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val track = MaterialTheme.colorScheme.surfaceContainerHigh
+        m.byTopic.sortedByDescending { it.second }.forEach { (topic, v) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(topic, Modifier.width(130.dp), style = MaterialTheme.typography.bodySmall)
+                Box(Modifier.weight(1f).height(8.dp).background(track, RoundedCornerShape(4.dp))) {
+                    Box(Modifier.fillMaxWidth(v.toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)))
+                }
+                Text(percent(v), Modifier.width(40.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
+            }
+        }
+        EmptyHint("Доля общего во времени: 100% — одинаковые топы в тех же пропорциях.")
+    }
+}
+
+/** «Кто больше»: по каждой метрике лидер и во сколько раз. */
+@Composable
+private fun Duels(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod, modifier: Modifier = Modifier) {
+    val rows = duels(mine, theirs)
+    val myWins = rows.count { it.mine > it.theirs }
+    val theirWins = rows.count { it.theirs > it.mine }
+    SectionCard("Кто больше · $myWins : $theirWins", modifier) {
+        rows.forEach { d ->
+            fun fmt(v: Long) = if (d.isTime) Fmt.hoursShort(v) else v.toString()
+            val lead = when {
+                d.mine == d.theirs -> "поровну"
+                d.mine > 0 && d.theirs > 0 && maxOf(d.mine, d.theirs).toDouble() / minOf(d.mine, d.theirs) < 1.1 -> "≈ поровну"
+                d.mine == 0L || d.theirs == 0L -> if (d.mine > d.theirs) "только вы" else "только $nick"
+                else -> {
+                    val r = maxOf(d.mine, d.theirs).toDouble() / minOf(d.mine, d.theirs)
+                    val x = if (r >= 10) r.toInt().toString() else ((r * 10).toInt() / 10.0).toString().replace('.', ',')
+                    "×$x"
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(d.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    fmt(d.mine), Modifier.width(78.dp), textAlign = TextAlign.End, maxLines = 1,
+                    fontWeight = if (d.mine > d.theirs) FontWeight.Bold else FontWeight.Normal,
+                    color = if (d.mine > d.theirs) Me else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    fmt(d.theirs), Modifier.width(78.dp), textAlign = TextAlign.End, maxLines = 1,
+                    fontWeight = if (d.theirs > d.mine) FontWeight.Bold else FontWeight.Normal,
+                    color = if (d.theirs > d.mine) Them else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(lead, Modifier.width(80.dp), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        Legend(nick)
+    }
+}
+
+/** Топы друга, которых нет в ваших: что можно попробовать. */
+@Composable
+private fun Suggestions(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod) {
+    val blocks = listOf(
+        Triple("Игры", ActivityCategory.GAMES, suggestions(mine.games, theirs.games)),
+        Triple("Артисты", ActivityCategory.MUSIC, suggestions(mine.artists, theirs.artists)),
+        Triple("Аниме", ActivityCategory.ANIME, suggestions(mine.anime, theirs.anime)),
+        Triple("Манга", ActivityCategory.MANGA, suggestions(mine.manga, theirs.manga)),
+        Triple("Фильмы и сериалы", ActivityCategory.MOVIES, suggestions(mine.watched, theirs.watched)),
+    ).filter { it.third.isNotEmpty() }
+    if (blocks.isEmpty()) return
+    SectionCard("Что посоветует $nick") {
+        EmptyHint("Любимое у $nick, чего нет в ваших топах за этот период.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            blocks.forEach { (title, cat, items) ->
+                Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = CategoryColors.of(cat))
+                    items.forEach { i ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(i.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(Fmt.hoursShort(i.ms), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Парные столбики: вы и друг в одних осях (каждый нормирован на свой максимум — важна форма, а не объём). */
+@Composable
+private fun PairedBars(labels: List<String>, mine: List<Long>?, theirs: List<Long>, barHeight: Int = 90, normalizeEach: Boolean = true) {
+    val mMax = (mine?.maxOrNull() ?: 0L).coerceAtLeast(1)
+    val tMax = theirs.maxOrNull()?.coerceAtLeast(1) ?: 1
+    val common = maxOf(mMax, tMax)
+    Row(Modifier.fillMaxWidth().height(barHeight.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+        labels.indices.forEach { i ->
+            Row(Modifier.weight(1f).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.Bottom) {
+                val m = (mine?.getOrNull(i) ?: 0L).toFloat() / (if (normalizeEach) mMax else common)
+                val t = (theirs.getOrNull(i) ?: 0L).toFloat() / (if (normalizeEach) tMax else common)
+                Box(Modifier.weight(1f).fillMaxHeight(m.coerceIn(0.01f, 1f)).background(Me, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
+                Box(Modifier.weight(1f).fillMaxHeight(t.coerceIn(0.01f, 1f)).background(Them, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        labels.forEach { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+private fun chronotype(h: Int?) = when (h) {
+    null -> "—"
+    in 5..10 -> "жаворонок"
+    in 11..17 -> "дневной"
+    in 18..22 -> "вечерний"
+    else -> "сова"
+}
+
+/** Ритм: часы суток и дни недели. */
+@Composable
+private fun Rhythm(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod) {
+    SectionCard("Когда вы активны") {
+        val mh = mine?.hours?.takeIf { it.size == 24 }
+        val myPeak = mh?.let(::peakHour)
+        val theirPeak = peakHour(theirs.hours)
+        Text(
+            "Пик у вас — ${myPeak?.let { "$it:00" } ?: "—"} (${chronotype(myPeak)}), у $nick — ${theirPeak?.let { "$it:00" } ?: "—"} (${chronotype(theirPeak)})" +
+                (if (myPeak != null && theirPeak != null) {
+                    val gap = minOf(kotlin.math.abs(myPeak - theirPeak), 24 - kotlin.math.abs(myPeak - theirPeak))
+                    if (gap <= 1) ". Хорошее время для совместной игры!" else ". Разница ${Fmt.plural(gap.toLong(), "час", "часа", "часов")}."
+                } else "."),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        PairedBars((0 until 24).map { if (it % 3 == 0) "$it" else "" }, mh, theirs.hours)
+        if (theirs.weekdays.size == 7) {
+            Text("По дням недели", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            PairedBars(listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс"), mine?.weekdays?.takeIf { it.size == 7 }, theirs.weekdays, barHeight = 70)
+        }
+        Legend(nick)
+        EmptyHint("Каждый столбик — доля от своего максимума: сравнивается распорядок, а не количество часов.")
+    }
+}
+
+/** Год по месяцам — в общих часах. */
+@Composable
+private fun Months(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod) {
+    val keys = (theirs.months.keys + mine?.months?.keys.orEmpty()).sorted()
+    SectionCard("По месяцам") {
+        PairedBars(
+            keys.map { Fmt.monthKey(it).take(3).lowercase() },
+            mine?.let { m -> keys.map { m.months[it] ?: 0 } }, keys.map { theirs.months[it] ?: 0 },
+            barHeight = 120, normalizeEach = false,
+        )
+        Legend(nick)
+        val best = keys.maxByOrNull { theirs.months[it] ?: 0 }
+        best?.let { EmptyHint("Самый насыщенный месяц у $nick — ${Fmt.monthKey(it).lowercase()}: ${Fmt.hours(theirs.months[it] ?: 0)}.") }
     }
 }
