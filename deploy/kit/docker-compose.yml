@@ -1,0 +1,65 @@
+# Сервер Yearbook из готового образа: исходники не нужны. Комплект собирает tools/make_server_kit.py.
+#   yearbook - сам сервер (образ публикует GitHub Actions на каждое изменение сервера)
+#   updater  - раз в 5 минут подтягивает новый образ и перезапускает сервер, если он вышел
+#   caddy    - TLS для домена; включается, если setup.sh запущен с доменом
+name: yearbook
+
+services:
+  yearbook:
+    image: ghcr.io/funnyhell/yearbook-server:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RELAY_PORT: "8090"
+      RELAY_DATA: /data
+    volumes:
+      - yearbook-data:/data
+    ports:
+      - "${YEARBOOK_BIND:-0.0.0.0}:${YEARBOOK_PORT:-8090}:8090"
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  updater:
+    image: docker:27-cli
+    restart: unless-stopped
+    # Путь снаружи и внутри одинаковый, чтобы compose видел ту же папку. DEPLOY_DIR пишет setup.sh.
+    working_dir: ${DEPLOY_DIR:?run setup.sh first}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DEPLOY_DIR}:${DEPLOY_DIR}:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # `up -d` пересоздаёт сервер, только если скачанный образ действительно новее.
+        while true; do
+          docker compose pull -q yearbook && docker compose up -d yearbook 2>&1 | grep -i recreat && \
+            echo "$$(date) updated to a new image"
+          sleep 300
+        done
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+
+  caddy:
+    image: caddy:2
+    profiles: [tls]
+    restart: unless-stopped
+    depends_on:
+      - yearbook
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      YEARBOOK_DOMAIN: ${YEARBOOK_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  yearbook-data:
+  caddy-data:
+  caddy-config:

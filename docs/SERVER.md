@@ -26,6 +26,18 @@
 
 Попытки входа ограничены: не больше 10 неудачных за 15 минут на ник.
 
+## Комплект для сервера друга (проще всего)
+
+Архив, в котором уже всё есть: `setup.sh`, compose и `.env` с общими ключами. Для Linux Mint / Ubuntu.
+
+1. Владелец собирает: `python tools/make_server_kit.py` (с доменом: `--domain example.org`)
+   → `build/yearbook-server-<дата>.tar.gz`. Ключи берутся из `local.properties`: `yearbook.tmdb.apiKey`, `yearbook.rawg.apiKey`,
+   `yearbook.spotify.clientId`, `yearbook.mal.clientId`. Скрипт пишет, каких не хватает. Архив с ключами — не для публикации.
+2. Друг распаковывает и запускает `bash setup.sh` (или `bash setup.sh домен`). Скрипт ставит Docker, если его нет, запускает сервер
+   и печатает адрес. Новые версии раз в 5 минут ставит контейнер `updater`, cron и systemd не нужны.
+
+Исходники комплекта — `deploy/kit/`. CI на каждой сборке устанавливает его на Ubuntu и проверяет автообновление.
+
 ## Запуск в Docker (рекомендуется)
 
 Нужен VPS с 512 МБ памяти (Linux) или ПК с Docker Desktop (Windows). Для TLS — домен, A-запись которого смотрит на сервер.
@@ -55,9 +67,8 @@ GitHub Actions (`.github/workflows/build.yml`, задача `server`) на ка�
 `:<версия>`). Серверы друзей подтягивают `:latest` сами в течение 10 минут. Данные лежат в томе `yearbook-data`
 и переживают обновления.
 
-Пакет в GHCR после первой публикации приватный: владелец репозитория делает его публичным один раз
-(GitHub → Packages → yearbook-server → Package settings → Change visibility → Public). Иначе setup спросит токен
-GitHub с правом `read:packages`, а без него соберёт образ из исходников (тогда автообновление выключено).
+Пакет в GHCR публичный, токен для скачивания не нужен. С репозиторием его связывает метка `org.opencontainers.image.source`
+в `relayServer/Dockerfile`: без неё GHCR отклоняет публикацию из Actions (`denied`).
 
 - Логи: `docker compose logs -f yearbook`. Обновить руками: `./update.sh`.
 - Собрать из исходников: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.

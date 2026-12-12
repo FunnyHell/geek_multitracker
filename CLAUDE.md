@@ -48,6 +48,8 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Docker: `docker build -f relayServer/Dockerfile .` (из корня). `deploy/`: compose (готовый образ из GHCR, Caddy в профиле `tls`),
   `setup.sh`/`setup.bat` (первичная настройка, общие ключи, автообновление), `update.sh`/`update.bat`.
   Docker Desktop обычно выключен. Пути внутри контейнера в Git Bash: `MSYS_NO_PATHCONV=1`.
+- Комплект для сервера друга (Linux): `python tools/make_server_kit.py` → `build/yearbook-server-<дата>.tar.gz` с `.env` и ключами
+  из `local.properties` (не коммитить). Шаблон — `deploy/kit/`, установку и автообновление проверяет CI (задача `server`).
 - Демо друзей — в ветке `demo` (`tools/demo.ps1`, `DemoSeed`), в `main` его нет.
 - Демон на Windows: значок и VERSIONINFO вшиваются задачей `compileWinResources` (windres из тулчейна Kotlin/Native).
 - CI: `.github/workflows/build.yml` — Android APK, Windows MSI и zip, Linux deb/rpm/tar.gz, сервер (тесты, образ).
