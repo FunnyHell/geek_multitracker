@@ -3,6 +3,7 @@ package app.yearbook.account
 import app.yearbook.Settings
 import app.yearbook.auth.CredentialVault
 import app.yearbook.core.Crypto
+import app.yearbook.net.Http
 import app.yearbook.net.get
 import app.yearbook.net.list
 import app.yearbook.net.long
@@ -20,8 +21,10 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -82,11 +85,27 @@ class AccountService(
         return Crypto.open(enc, raw.copyOfRange(0, 12), raw.copyOfRange(12, raw.size), "yearbook-space-key".encodeToByteArray())
     }
 
-    private fun normalize(url: String) = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+    init { rememberHost(server) }
+
+    private fun normalize(url: String) = url.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }.also(::rememberHost)
+
+    private fun rememberHost(url: String?) { Http.ownServerHost = url?.let { runCatching { Url(it).host }.getOrNull() } }
+
+    /** Вход и регистрация: вместо технического текста — что именно проверить. */
+    private suspend fun <T> reach(url: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        error("сервер $url не отвечает. Проверьте адрес и порт; если они верны, порт на сервере закрыт или сервер выключен (${e.message})")
+    }
+
+    /** Ответ входа и регистрации: на чужом порту может отвечать роутер или другой сайт. */
+    private fun parseAuth(url: String, body: String) =
+        runCatching { Json.parseToJsonElement(body) }.getOrNull()?.takeIf { it["token"].str != null }
+            ?: error("по адресу $url отвечает не сервер Yearbook")
 
     private suspend fun check(r: HttpResponse): String {
         val body = r.bodyAsText()
-        if (!r.status.isSuccess()) error(body.takeIf { it.isNotBlank() && it.length < 200 } ?: "сервер ответил ${r.status.value}")
+        if (!r.status.isSuccess()) error(body.takeIf { it.isNotBlank() && it.length < 200 && !it.trimStart().startsWith("<") } ?: "сервер ответил ${r.status.value}")
         return body
     }
 
@@ -108,7 +127,7 @@ class AccountService(
         val body = buildJsonObject {
             put("nick", nick.trim()); put("auth", Base64.encode(keys.auth)); put("keyBlob", wrap(keys.enc, relay.key))
         }
-        val r = Json.parseToJsonElement(check(postJson("$url/v1/auth/register", body.toString())))
+        val r = parseAuth(url, reach(url) { check(postJson("$url/v1/auth/register", body.toString())) })
         save(url, nick.trim(), r["token"].str ?: error("нет токена"), relay)
     }
 
@@ -116,7 +135,7 @@ class AccountService(
         val url = normalize(serverUrl)
         val keys = derive(nick, password)
         val body = buildJsonObject { put("nick", nick.trim()); put("auth", Base64.encode(keys.auth)) }
-        val r = Json.parseToJsonElement(check(postJson("$url/v1/auth/login", body.toString())))
+        val r = parseAuth(url, reach(url) { check(postJson("$url/v1/auth/login", body.toString())) })
         val token = r["token"].str ?: error("нет токена")
         val blob = r["keyBlob"].str
         val key = blob?.let { unwrap(keys.enc, it) ?: error("не удалось расшифровать ключ синхронизации") }

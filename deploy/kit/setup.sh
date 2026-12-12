@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Установка сервера Yearbook одной командой (Linux Mint / Ubuntu): bash setup.sh [домен]
+# Установка сервера Yearbook одной командой (Linux Mint / Ubuntu): bash setup.sh [домен или публичный IP]
 # Ключи уже лежат в .env. Повторный запуск безопасен: данные сервера остаются в томе yearbook-data.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -26,10 +26,18 @@ put() {
   if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
 }
 
-domain="${1:-$(get YEARBOOK_DOMAIN)}"
+domain="$(get YEARBOOK_DOMAIN)"
+public_ip="$(get YEARBOOK_IP)"
+if [[ "${1:-}" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then domain=""; public_ip="$1"
+elif [ -n "${1:-}" ]; then domain="$1"; public_ip=""
+fi
 put YEARBOOK_DOMAIN "$domain"
+put YEARBOOK_IP "$public_ip"
 put DEPLOY_DIR "$(pwd)"
-if [ -n "$domain" ]; then
+if [ -n "$public_ip" ]; then
+  put COMPOSE_PROFILES ip-tls
+  put YEARBOOK_BIND 127.0.0.1   # наружу смотрит только nginx
+elif [ -n "$domain" ]; then
   put COMPOSE_PROFILES tls
   put YEARBOOK_BIND 127.0.0.1   # наружу смотрит только Caddy
 else
@@ -57,7 +65,12 @@ fi
 port="$(get YEARBOOK_PORT)"
 port="${port:-8090}"
 echo "Готово: сервер работает, запускается вместе с компьютером и обновляется сам."
-if [ -n "$domain" ]; then
+if [ -n "$public_ip" ]; then
+  https="$(get YEARBOOK_HTTPS_PORT)"
+  https="${https:-443}"
+  echo "Адрес для приложения: https://$public_ip$([ "$https" = 443 ] || echo ":$https")"
+  echo "Снаружи должны быть проброшены порты 80 (проверка Let's Encrypt) и $https. Сертификат: docker compose logs certbot"
+elif [ -n "$domain" ]; then
   echo "Адрес для приложения: https://$domain"
   echo "Домен должен указывать на этот сервер, порты 80 и 443 — быть открыты снаружи."
 else

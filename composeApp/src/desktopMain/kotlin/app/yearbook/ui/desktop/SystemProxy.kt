@@ -1,5 +1,6 @@
 package app.yearbook.ui.desktop
 
+import app.yearbook.net.Http
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -10,7 +11,7 @@ import java.net.URI
 /**
  * Системный прокси для всех HTTP-запросов UI (Java сама его не берёт). Источники по порядку:
  * переменные HTTPS_PROXY/HTTP_PROXY, затем прокси Windows (Internet Settings, его выставляют v2rayN, Clash и т. п.).
- * Локальные адреса (демон на 127.0.0.1, LAN) всегда идут напрямую.
+ * Локальные адреса (демон на 127.0.0.1, LAN) всегда идут напрямую, сервер аккаунта — сначала напрямую, затем через прокси.
  */
 object SystemProxy {
     fun install() {
@@ -18,7 +19,11 @@ object SystemProxy {
         val direct = listOf(Proxy.NO_PROXY)
         val via = listOf(Proxy(Proxy.Type.HTTP, proxy))
         ProxySelector.setDefault(object : ProxySelector() {
-            override fun select(uri: URI): List<Proxy> = if (isLocal(uri.host)) direct else via
+            override fun select(uri: URI): List<Proxy> = when {
+                isLocal(uri.host) -> direct
+                uri.host != null && uri.host.equals(Http.ownServerHost, ignoreCase = true) -> direct + via
+                else -> via
+            }
             override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
         })
     }

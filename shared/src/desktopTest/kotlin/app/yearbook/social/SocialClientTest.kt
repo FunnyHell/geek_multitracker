@@ -43,6 +43,28 @@ class SocialClientTest {
         override fun delete(key: String) { m.remove(key) }
     }
 
+    @Test
+    fun loginErrorsSayWhatToCheck() = runBlocking {
+        val http = app.yearbook.net.Http.client()
+        val acc = AccountService(http, Settings(JdbcSqlPort.withSchema()), MemoryVault()) { "dev" }
+        suspend fun failure(server: String) = runCatching { acc.register(server, "nick", "password-1") }.exceptionOrNull()?.message.orEmpty()
+
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        assertTrue("не отвечает" in failure("http://127.0.0.1:$closed"), "закрытый порт")
+
+        // На порту отвечает роутер или чужой сайт — и с 200, и с ошибкой.
+        for (status in listOf(200, 404)) {
+            val web = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+            web.createContext("/") { e -> val b = "<html>router</html>".toByteArray(); e.sendResponseHeaders(status, b.size.toLong()); e.responseBody.use { it.write(b) } }
+            web.start()
+            val text = failure("http://127.0.0.1:${web.address.port}")
+            web.stop(0)
+            assertTrue(if (status == 200) "не сервер Yearbook" in text else "404" in text && "<" !in text, text)
+        }
+        assertTrue(!acc.loggedIn, "ошибка не оставляет устройство «вошедшим»")
+        http.close()
+    }
+
     /**
      * Сквозная проверка клиента против настоящего сервера. Запуск:
      * YEARBOOK_E2E_SERVER=http://127.0.0.1:8090 ./gradlew :shared:desktopTest --tests '*SocialClientTest*'

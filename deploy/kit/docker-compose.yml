@@ -2,6 +2,16 @@
 #   yearbook - сам сервер (образ публикует GitHub Actions на каждое изменение сервера)
 #   updater  - раз в 5 минут подтягивает новый образ и перезапускает сервер, если он вышел
 #   caddy    - TLS для домена; включается, если setup.sh запущен с доменом
+#   nginx    - TLS для голого IP-адреса (профиль ip-tls); вместе с caddy не запускать
+#   certbot  - выпускает и продлевает сертификат Let's Encrypt на IP (профиль ip-tls)
+#
+# Режим ip-tls включает `bash setup.sh <IP>`, он пишет в .env:
+#   COMPOSE_PROFILES=ip-tls
+#   YEARBOOK_IP=203.0.113.10         публичный IP сервера
+#   YEARBOOK_BIND=127.0.0.1          чтобы порт 8090 не торчал наружу без TLS
+#   YEARBOOK_HTTPS_PORT=8443         внешний порт HTTPS, если 443 занят (порт 80 нужен всегда: его проверяет Let's Encrypt)
+#   YEARBOOK_EMAIL=you@example.com   необязательно
+#   YEARBOOK_CERT_STAGING=1          только для пробного запуска
 name: yearbook
 
 services:
@@ -59,7 +69,138 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
+  nginx:
+    image: nginx:stable-alpine
+    profiles: [ip-tls]
+    restart: unless-stopped
+    depends_on:
+      - yearbook
+    ports:
+      - "80:80"
+      - "${YEARBOOK_HTTPS_PORT:-443}:443"
+    environment:
+      HTTPS_PORT: ${YEARBOOK_HTTPS_PORT:-443}
+    volumes:
+      - letsencrypt:/etc/letsencrypt:ro
+      - acme-webroot:/var/www/acme:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        CERT=/etc/letsencrypt/live/yearbook-ip/fullchain.pem
+        CONF=/etc/nginx/conf.d/default.conf
+
+        write_config() {
+          # Порт 80: проверка Let's Encrypt, всё остальное уходит на HTTPS.
+          cat > $$CONF <<'EOF'
+        server {
+            listen 80 default_server;
+            server_name _;
+            location /.well-known/acme-challenge/ { root /var/www/acme; }
+            location / { return 301 https://$$host:HTTPS_PORT$$request_uri; }
+        }
+        EOF
+          sed -i "s/:HTTPS_PORT/:$$HTTPS_PORT/" $$CONF
+          # Пока сертификата нет, блок 443 не добавляем: nginx с ним не запустится.
+          [ -f $$CERT ] || return 0
+          cat >> $$CONF <<'EOF'
+        map $$http_upgrade $$connection_upgrade {
+            default upgrade;
+            ''      close;
+        }
+        server {
+            listen 443 ssl default_server;
+            http2 on;
+            server_name _;
+            ssl_certificate     /etc/letsencrypt/live/yearbook-ip/fullchain.pem;
+            ssl_certificate_key /etc/letsencrypt/live/yearbook-ip/privkey.pem;
+            ssl_protocols TLSv1.2 TLSv1.3;
+
+            client_max_body_size 100m;
+            # DNS докера: после обновления образа у yearbook может смениться адрес.
+            resolver 127.0.0.11 valid=10s;
+
+            location / {
+                set $$backend http://yearbook:8090;
+                proxy_pass $$backend;
+                proxy_http_version 1.1;
+                proxy_set_header Host $$host;
+                proxy_set_header X-Real-IP $$remote_addr;
+                proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $$scheme;
+                proxy_set_header Upgrade $$http_upgrade;
+                proxy_set_header Connection $$connection_upgrade;
+                proxy_read_timeout 3600s;
+                proxy_send_timeout 3600s;
+            }
+        }
+        EOF
+        }
+
+        cert_id() { cat $$CERT 2>/dev/null | md5sum; }
+
+        LAST=$$(cert_id)
+        write_config
+        # Следим за сертификатом: появился или обновился - перечитываем конфиг.
+        while sleep 60; do
+          NOW=$$(cert_id)
+          [ "$$NOW" = "$$LAST" ] && continue
+          write_config
+          nginx -t && nginx -s reload && LAST=$$NOW
+        done &
+        exec nginx -g 'daemon off;'
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  certbot:
+    image: certbot/certbot:latest # для IP через webroot нужен certbot 5.4+
+    profiles: [ip-tls]
+    restart: unless-stopped
+    depends_on:
+      - nginx
+    environment:
+      YEARBOOK_IP: ${YEARBOOK_IP:-}
+      YEARBOOK_EMAIL: ${YEARBOOK_EMAIL:-}
+      YEARBOOK_CERT_STAGING: ${YEARBOOK_CERT_STAGING:-}
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - acme-webroot:/var/www/acme
+    entrypoint:
+      - sh
+      - -c
+      - |
+        trap 'exit 0' TERM INT
+        if [ -z "$$YEARBOOK_IP" ]; then
+          echo "YEARBOOK_IP is not set in .env"; sleep 3600; exit 1
+        fi
+        if [ -n "$$YEARBOOK_EMAIL" ]; then
+          set -- -m "$$YEARBOOK_EMAIL"
+        else
+          set -- --register-unsafely-without-email
+        fi
+        [ "$$YEARBOOK_CERT_STAGING" = "1" ] && set -- "$$@" --staging
+
+        sleep 10 # даём nginx подняться
+        while true; do
+          # Первый выпуск и продление одной командой: пока срок не подошёл, она ничего не делает.
+          if certbot certonly --non-interactive --agree-tos "$$@" \
+              --webroot -w /var/www/acme \
+              --ip-address "$$YEARBOOK_IP" --required-profile shortlived \
+              --cert-name yearbook-ip --keep-until-expiring; then
+            PAUSE=21600  # 6 часов: сертификат живёт всего около 6 дней
+          else
+            PAUSE=3600   # не чаще, иначе упрёмся в лимиты Let's Encrypt
+          fi
+          sleep $$PAUSE & wait $$!
+        done
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "3" }
+
 volumes:
   yearbook-data:
   caddy-data:
   caddy-config:
+  letsencrypt:
+  acme-webroot:

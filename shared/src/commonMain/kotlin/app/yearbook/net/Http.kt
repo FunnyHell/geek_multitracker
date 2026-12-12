@@ -19,6 +19,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -27,6 +28,13 @@ import kotlin.time.Duration.Companion.seconds
  * с null-безопасными аксессорами переживает это без падений, в отличие от строгих DTO.
  */
 object Http {
+    /**
+     * Хост сервера аккаунта. К нему сначала идём напрямую, а системный прокси — запасной путь: VPN-прокси
+     * часто не пускает на домашний сервер или на нестандартный порт. Учитывает SystemProxy (десктоп).
+     */
+    @Volatile
+    var ownServerHost: String? = null
+
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun client(): HttpClient = HttpClient {

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +25,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.yearbook.account.ServerDevice
@@ -94,15 +98,20 @@ private fun LoginForm(vm: AppViewModel, busy: Boolean, submit: (server: String, 
     var password by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
     var create by remember { mutableStateOf(false) }
+    val valid = server.isNotBlank() && nick.trim().length >= 2 && password.length >= (if (create) 8 else 1) && (!create || password == repeat)
+    // Enter (и кнопка на клавиатуре телефона): в последнем поле — отправить, в остальных — перейти к следующему.
+    val next = KeyboardOptions(imeAction = ImeAction.Next)
+    val passwordNext = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next)
+    val passwordDone = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
+    val onEnter = KeyboardActions(onDone = { if (valid && !busy) submit(server, nick, password, create) })
     EmptyHint("Один аккаунт — все ваши устройства. Сервер общий для друзей; адрес даст тот, кто его поднял (инструкция — docs/SERVER.md).")
-    OutlinedTextField(server, { server = it }, label = { Text("Адрес сервера") }, placeholder = { Text("https://yearbook.example.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(nick, { nick = it }, label = { Text("Ник") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(password, { password = it }, label = { Text("Пароль") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(server, { server = it }, label = { Text("Адрес сервера") }, placeholder = { Text("https://yearbook.example.com") }, singleLine = true, keyboardOptions = next, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(nick, { nick = it }, label = { Text("Ник") }, singleLine = true, keyboardOptions = next, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(password, { password = it }, label = { Text("Пароль") }, singleLine = true, keyboardOptions = if (create) passwordNext else passwordDone, keyboardActions = onEnter, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
     if (create) {
-        OutlinedTextField(repeat, { repeat = it }, label = { Text("Пароль ещё раз") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(repeat, { repeat = it }, label = { Text("Пароль ещё раз") }, singleLine = true, isError = repeat.isNotEmpty() && repeat != password, keyboardOptions = passwordDone, keyboardActions = onEnter, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
         EmptyHint("Пароль не уходит на сервер и восстановить его нельзя: забудете — данные на сервере не расшифровать (на устройствах они останутся). Минимум 8 символов.")
     }
-    val valid = server.isNotBlank() && nick.trim().length >= 2 && password.length >= (if (create) 8 else 1) && (!create || password == repeat)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(enabled = valid && !busy, onClick = { submit(server, nick, password, create) }) { Text(if (create) "Создать аккаунт" else "Войти") }
         TextButton(onClick = { create = !create }) { Text(if (create) "У меня есть аккаунт" else "Регистрация") }
