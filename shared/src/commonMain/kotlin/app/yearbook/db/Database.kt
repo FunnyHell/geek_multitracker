@@ -11,6 +11,7 @@ import app.yearbook.sql.SqlRow
 import app.yearbook.sync.SyncSchema
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.coroutineContext
 
 /** Платформенное создание драйвера: Android, JVM (sqlite-jdbc), Kotlin/Native (статический SQLite). */
@@ -32,8 +33,14 @@ fun createDatabase(driver: SqlDriver): YearbookDatabase = YearbookDatabase(
 /** SqlPort поверх драйвера SQLDelight: транзакции общие с типизированными запросами. */
 class SqlDelightPort(private val driver: SqlDriver, private val transacter: Transacter) : SqlPort {
 
-    override fun execute(sql: String, args: List<Any?>): Long =
-        driver.execute(null, sql, args.size) { bindAll(args) }.value
+    /** В текущей транзакции писали в журнал изменений. */
+    @Volatile
+    private var logChanged = false
+
+    override fun execute(sql: String, args: List<Any?>): Long {
+        if (sql.startsWith("INSERT") && "INTO change_log" in sql) logChanged = true
+        return driver.execute(null, sql, args.size) { bindAll(args) }.value
+    }
 
     override fun <T> query(sql: String, args: List<Any?>, mapper: (SqlRow) -> T): List<T> =
         driver.executeQuery(
@@ -48,7 +55,17 @@ class SqlDelightPort(private val driver: SqlDriver, private val transacter: Tran
             parameters = args.size,
         ) { bindAll(args) }.value
 
-    override fun <T> transaction(block: () -> T): T = transacter.transactionWithResult { block() }
+    /**
+     * SQLDelight не знает, какие таблицы меняют запросы этого порта, поэтому о новых данных сообщаем сами: запись
+     * в change_log есть у любой записи в синхронизируемые таблицы. На Android сбор, синхронизация и окно живут
+     * в одном процессе, и без этого экраны не видели бы новых данных до перезапуска.
+     */
+    override fun <T> transaction(block: () -> T): T = transacter.transactionWithResult {
+        afterCommit {
+            if (logChanged) { logChanged = false; driver.notifyListeners("change_log") }
+        }
+        block()
+    }
 
     private fun SqlPreparedStatement.bindAll(args: List<Any?>) {
         args.forEachIndexed { i, v ->

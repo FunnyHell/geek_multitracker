@@ -104,7 +104,10 @@ fun YearbookApp(vm: AppViewModel) {
         }
         var destination by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
         val width = currentWidthClass()
-        val compact = width == WidthClass.COMPACT
+        // Телефон на боку широкий, но низкий: в рейку помещаются только пять телефонных пунктов.
+        val lowHeight = !vm.platform.isDesktop &&
+            !currentWindowAdaptiveInfo().windowSizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+        val compact = width == WidthClass.COMPACT || lowHeight
         // Телефон — нижняя панель; планшет и обычное окно — рейка; широкое окно — постоянное меню.
         val layout = when (width) {
             WidthClass.COMPACT -> NavigationSuiteType.NavigationBar
@@ -129,6 +132,13 @@ fun YearbookApp(vm: AppViewModel) {
             isDark = dark,
             toggleTheme = { vm.toggleDark(dark) },
             openSearch = { vm.nav.open(Entity.Search()) },
+        )
+        // Телефон: «Назад» с любой вкладки ведёт на «Обзор», а уже оттуда — из приложения. Страницы внутри вкладок
+        // объявляют свои обработчики позже, поэтому срабатывают раньше этого.
+        androidx.navigationevent.compose.NavigationBackHandler(
+            state = androidx.navigationevent.compose.rememberNavigationEventState(androidx.navigationevent.NavigationEventInfo.None),
+            isBackEnabled = compact && current != Destination.OVERVIEW,
+            onBackCompleted = { destination = Destination.OVERVIEW },
         )
         NavigationSuiteScaffold(
             layoutType = layout,
@@ -178,6 +188,14 @@ fun YearbookApp(vm: AppViewModel) {
                         ) {
                             app.yearbook.ui.screens.AuthProblemBanner(vm, onOpenSettings = { vm.nav.clear(); destination = Destination.SETTINGS })
                             app.yearbook.ui.screens.NewAppsBanner(vm, Modifier)
+                            // В окне ПК сообщения показывает Main.kt: там они лежат поверх своей рамки.
+                            if (!vm.platform.isDesktop) {
+                                val toast by vm.toast.collectAsState()
+                                androidx.compose.runtime.LaunchedEffect(toast) {
+                                    if (toast?.endsWith("…") == false) { kotlinx.coroutines.delay(6_000); vm.toast.value = null }
+                                }
+                                toast?.let { StatusMessage(it) }
+                            }
                         }
                     }
                 }

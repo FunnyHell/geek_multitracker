@@ -70,7 +70,7 @@ class FunFactsEngine(definitions: List<FunFactDefinition>) {
         }
 
         fun render(template: String, value: (String) -> Double?): String =
-            Regex("\\{([a-zA-Z0-9_.]+)(?:\\|([a-z0-9]+))?}").replace(template) { m ->
+            Regex("\\{([a-zA-Z0-9_.]+)(?:\\|([a-z0-9]+))?\\}").replace(template) { m ->
                 val v = value(m.groupValues[1]) ?: return@replace m.value
                 format(v, m.groupValues[2])
             }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -210,10 +211,24 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     val backups by lazy { app.yearbook.backup.BackupManager(graph.sql, graph.settings, graph.clock, platform::deleteFile) }
 
 
+    private var timersShown = false
+
+    /** Ошибка чтения показывается сообщением, а не закрывает приложение при каждом запуске. */
+    private suspend fun guarded(what: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            toast.value = "Ошибка: не удалось $what — ${e.message ?: e::class.simpleName}"
+        }
+    }
+
     private suspend fun compute(choice: PeriodChoice): Dashboard = withContext(Dispatchers.Default) {
         val data = graph.analytics.load(choice.period)
         val stats = StatsCalculator.compute(data, Calendar.localDate(graph.clock.nowMs(), todayOffset).epochDay)
-        val facts = graph.funFacts(platform.userFunFactsJson()).evaluate(Metrics.from(stats))
+        // Факты — украшение: ошибка в них (в том числе в своём equivalents.json) не должна прятать статистику.
+        val facts = runCatching { graph.funFacts(platform.userFunFactsJson()).evaluate(Metrics.from(stats)) }.getOrDefault(emptyList())
         Dashboard(choice, data, stats, facts, WrappedBuilder.build(choice.label(), stats, facts))
     }
 
@@ -740,19 +755,24 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             while (true) { runCatching { refreshAuthProblems() }; delay(10_000) }
         }
         viewModelScope.launch {
-            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p -> dashboard.value = compute(p) }
+            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p ->
+                guarded("посчитать статистику") { dashboard.value = compute(p) }
+            }
         }
         viewModelScope.launch {
-            dbChanges.collect {
-                val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
-                timers.value = t
-                platform.onTimersChanged(t)
-                habits.value = withContext(Dispatchers.Default) { loadHabits() }
-                withContext(Dispatchers.Default) {
-                    refreshMal()
-                    dataStart.value = loadDataStart()
-                    allTimeGames.value = loadAllTimeGames()
+            // conflate: во время синхронизации изменения идут пачками, перечитываем только последнее состояние.
+            dbChanges.conflate().collect {
+                guarded("прочитать данные") {
+                    val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
+                    if (t != timers.value || !timersShown) { timersShown = true; timers.value = t; platform.onTimersChanged(t) }
+                    habits.value = withContext(Dispatchers.Default) { loadHabits() }
+                    withContext(Dispatchers.Default) {
+                        refreshMal()
+                        dataStart.value = loadDataStart()
+                        allTimeGames.value = loadAllTimeGames()
+                    }
                 }
+                delay(300)
             }
         }
         viewModelScope.launch {

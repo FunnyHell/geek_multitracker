@@ -71,6 +71,7 @@ fun HabitsScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val scope = rememberCoroutineScope()
+    val phone = app.yearbook.ui.LocalAppActions.current?.openSettings != null
     var creating by remember { mutableStateOf(false) }
 
     AdaptiveListDetail(
@@ -92,6 +93,12 @@ fun HabitsScreen(vm: AppViewModel) {
                         contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (phone) item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Привычки", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                                app.yearbook.ui.TopActions()
+                            }
+                        }
                         items(timers, key = { "t-" + it.sessionId }) { t -> RunningTimerCard(t, now) { vm.stopTimer(t.sessionId) } }
                         if (habits.isEmpty()) item { EmptyHint("Создайте первую привычку: книги, учёба, тренировки или пет-проект.") }
                         items(habits, key = { it.id }) { h ->

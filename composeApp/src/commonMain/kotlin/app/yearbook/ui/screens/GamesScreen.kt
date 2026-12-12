@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.yearbook.ui.theme.NumberStyle
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +82,9 @@ fun GamesScreen(vm: AppViewModel) {
         navigator = navigator,
         listPane = {
             AnimatedPane {
-                Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                // Контейнер панелей при открытии отдаёт фокус первому, кто его примет. Без focusable() это поле поиска,
+                // и на телефоне сразу всплывает клавиатура.
+                Column(Modifier.fillMaxSize().focusable().padding(horizontal = 12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
                         FilterChip(selected = !showAllTime, onClick = { showAllTime = false }, label = { Text("За период") })
                         FilterChip(selected = showAllTime, onClick = { showAllTime = true }, label = { Text("За всё время") })

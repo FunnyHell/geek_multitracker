@@ -29,6 +29,9 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
   (`collector/mal/MalList.kt`). `graph.malList()` есть всегда, вход проверяет `graph.malConnected`.
 - Сеть: `Http.client()`, путь к хосту выбирает `ProxyRules` (системный прокси, запасной путь напрямую, свой сервер сначала напрямую).
   Окно — `SystemProxy`, Windows-демон — `WindowsProxy` (WinHTTP сама прокси Windows не берёт). Клиентов мимо `Http.client()` для интернета не создавать.
+- Об изменении данных экраны узнают по `change_log`: сигнал даёт `SqlDelightPort.transaction` (свой процесс) и
+  `CrossProcessChangeWatcher` (демон → окно на ПК).
+- Регулярки в общем коде: экранировать и закрывающую `\}` — на JVM одиночная `}` проходит, а на Android приложение падает (`AndroidRegexTest`).
 - «Нужно войти заново»: `AuthRequiredException` в коллекторе → `AuthAlerts` → уведомление (трей, Android) и плашка `AuthProblemBanner`.
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
   Новый ключ или вход добавлять в `ConnectionSync.GROUPS`, чтобы он переносился на другие устройства; удалять — через `vm.disconnect`/`saveSecret(key, null)`.

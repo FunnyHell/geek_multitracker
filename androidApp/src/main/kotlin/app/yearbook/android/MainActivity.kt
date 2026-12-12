@@ -69,11 +69,30 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    /** Тёмная ли тема самого приложения; null — ещё не известно. */
+    var darkTheme: Boolean? = null
+
+    fun applyBarIcons() {
+        val dark = darkTheme ?: return
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // enableEdgeToEdge при повороте возвращает значки под системную тему — ставим свои после него.
+        window.decorView.post(::applyBarIcons)
+    }
+
     override fun onStart() {
         super.onStart()
         vm?.setVisible(true)
         // Пока приложение на экране, устройство принимает входящую синхронизацию в LAN.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { app.sync.startServer() } }
+        // И сразу подтягивает новое с других устройств, не дожидаясь ежечасного сбора.
+        CollectWorker.runIfStale(this)
     }
 
     override fun onStop() {
@@ -104,6 +123,12 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     private val app get() = activity.application as YearbookApplication
     override val isDesktop = false
 
+    /** Тема приложения может отличаться от системной: значки статус-бара и жестов подстраиваем под неё. */
+    override fun onThemeColors(background: Int, onBackground: Int, dark: Boolean) {
+        activity.darkTheme = dark
+        activity.applyBarIcons()
+    }
+
     override val supportsDynamicColors: Boolean get() = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
     override fun dynamicColors(dark: Boolean): androidx.compose.material3.ColorScheme? =
@@ -113,7 +138,10 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
     override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
 
-    private var pendingLogin: Triple<String, PkcePair, CompletableDeferred<String>>? = null
+    private companion object {
+        /** Общий для всех экземпляров: пока открыт браузер, система может пересоздать окно, и ответ придёт уже новому. */
+        var pendingLogin: Triple<String, PkcePair, CompletableDeferred<String>>? = null
+    }
 
     override fun openUrl(url: String) = activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 

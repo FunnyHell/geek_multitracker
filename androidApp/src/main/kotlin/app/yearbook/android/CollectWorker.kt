@@ -33,6 +33,7 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val app = applicationContext as YearbookApplication
         val graph = app.graph
+        graph.settings[LAST_RUN] = graph.clock.nowMs().toString()
         runCatching { graph.connections.sync() } // ключи и входы с других устройств — до сбора
         val collectors = graph.cloudCollectors() + UsageStatsCollector(applicationContext, graph.ingest, graph.sql, graph.clock::nowMs)
         val host = CollectorHost(
@@ -50,6 +51,15 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     companion object {
         const val NAME = "yearbook-collect"
+        private const val LAST_RUN = "collect.last_run"
+        private const val STALE_MS = 5 * 60_000L
+
+        /** Приложение открыли: обновить данные, если последний сбор был давно. */
+        fun runIfStale(context: Context) {
+            val graph = (context.applicationContext as YearbookApplication).graph
+            val last = graph.settings[LAST_RUN]?.toLongOrNull() ?: 0
+            if (graph.clock.nowMs() - last > STALE_MS) runNow(context)
+        }
 
         fun runNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
