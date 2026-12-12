@@ -10,10 +10,9 @@ import app.yearbook.analytics.Ranked
 import app.yearbook.sql.queryOne
 import app.yearbook.domain.MalListStatus
 import app.yearbook.domain.MediaKind
-import app.yearbook.collector.mal.MalListService
+import app.yearbook.collector.mal.MalChoice
 import app.yearbook.collector.mal.MalListItem
-import app.yearbook.collector.mal.MalEntry
-import app.yearbook.collector.mal.MalApi
+import app.yearbook.collector.mal.MalMergeItem
 import app.yearbook.Settings
 import app.yearbook.collector.steam.SteamWebApi
 import app.yearbook.collector.steam.SteamIdParser
@@ -111,12 +110,6 @@ data class SearchHit(val entity: Entity, val title: String, val kind: String, va
 data class ConnectionInfo(val name: String, val ok: Boolean, val text: String)
 
 /** Заглушка API для чтения локального списка (сеть не нужна). */
-private object NoMalApi : MalApi {
-    override suspend fun me() = error("offline")
-    override suspend fun animeList() = emptyList<MalEntry>()
-    override suspend fun mangaList() = emptyList<MalEntry>()
-}
-
 /**
  * Установленное приложение. packageName — имя пакета на Android или "exe:<имя.exe>" на ПК.
  * isGame / isManga — подсказки сканера (системная категория, путь установки, известные читалки).
@@ -264,13 +257,47 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     ) { it.long(0) }
 
     private fun loadMal(kind: MediaKind): List<MalListItem> =
-        MalListService(NoMalApi, graph.ingest, graph.sql) { "" }.list(kind)
+        graph.malListOffline().list(kind)
 
-    val malConnected: Boolean get() = graph.malList() != null
+    val malConnected: Boolean get() = graph.malConnected
 
-    /** +1 серия/глава: уходит в MAL и сразу появляется в статистике. */
+    /** Расхождения локального списка с MAL, по которым нужен выбор пользователя. */
+    val malMerge = MutableStateFlow<List<MalMergeItem>>(emptyList())
+
+    /** Применить выбор. Ошибка на одном тайтле не мешает остальным; что не удалось, останется в списке. */
+    suspend fun malResolve(choices: List<Pair<MalMergeItem, MalChoice>>): String = withContext(Dispatchers.Default) {
+        val merge = graph.malMerge()
+        val failed = choices.mapNotNull { (item, choice) ->
+            runCatching { merge.resolve(item, choice) }.exceptionOrNull()?.let { "${item.here.title}: ${it.message}" }
+        }
+        refreshMal()
+        val done = choices.size - failed.size
+        if (failed.isEmpty()) "Готово: " + Fmt.plural(done.toLong(), "тайтл", "тайтла", "тайтлов")
+        else "Ошибка: не удалось ${failed.size} из ${choices.size}. ${failed.first()}"
+    }
+
+    private fun refreshMal() {
+        malAnime.value = loadMal(MediaKind.ANIME)
+        malManga.value = loadMal(MediaKind.MANGA)
+        malMerge.value = graph.malMerge().pending()
+    }
+
+    suspend fun malSetStatus(item: MalListItem, status: MalListStatus): String = withContext(Dispatchers.Default) {
+        graph.malList().setStatus(item, status)
+        refreshMal()
+        "«${item.title}»: статус изменён"
+    }
+
+    /** Убрать тайтл, которого нет в MAL, вместе с отметками. */
+    suspend fun malRemove(item: MalListItem): String = withContext(Dispatchers.Default) {
+        graph.malListOffline().removeLocal(item)
+        refreshMal()
+        "«${item.title}» убрано из списка"
+    }
+
+    /** +1 серия/глава: сразу появляется в статистике, а со входом уходит и в MAL. */
     suspend fun malAddProgress(item: MalListItem, delta: Int = 1): String = withContext(Dispatchers.Default) {
-        val service = graph.malList() ?: error("Сначала войдите в MyAnimeList в настройках")
+        val service = graph.malList()
         val updated = service.addProgress(item, delta)
         (if (item.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(item.kind)
         val unit = if (item.kind == MediaKind.ANIME) "серия" else "глава"
@@ -279,7 +306,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
     /** Указать число серий/глав сразу (в том числе меньше — исправить ошибку). */
     suspend fun malSetProgress(item: MalListItem, value: Int): String = withContext(Dispatchers.Default) {
-        val service = graph.malList() ?: error("Сначала войдите в MyAnimeList в настройках")
+        val service = graph.malList()
         val updated = service.setProgress(item, value)
         (if (item.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(item.kind)
         val unit = if (item.kind == MediaKind.ANIME) "серий" else "глав"
@@ -318,7 +345,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         (if (kind == MediaKind.ANIME) malAnime else malManga).value.firstOrNull { it.malId == malId }
 
     suspend fun malAddToList(d: app.yearbook.collector.mal.MalDetails, status: MalListStatus): String = withContext(Dispatchers.Default) {
-        val service = graph.malList() ?: error("Чтобы добавлять в список, войдите в MyAnimeList в настройках")
+        val service = graph.malList()
         service.addToList(d, status)
         (if (d.kind == MediaKind.ANIME) malAnime else malManga).value = loadMal(d.kind)
         "«${d.title}» добавлено в список"
@@ -443,7 +470,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             else ConnectionInfo(name, false, "не подключён"),
         )
         oauth("Spotify", "SPOTIFY", graph.spotifyProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(started_at) FROM spotify_play")
-        oauth("MyAnimeList", "MAL", graph.malProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(updated_at) FROM mal_list_entry")
+        oauth("MyAnimeList", "MAL", graph.malProvider()?.let { graph.tokens(it).hasTokens() } == true, "SELECT MAX(e.updated_at) FROM mal_list_entry e JOIN integration_account a ON a.id = e.account_id")
         val peers = graph.sql.query("SELECT display_name, last_sync_at FROM sync_peer") { it.string(0)!! to it.long(1) }
         add(
             if (peers.isEmpty() && graph.settings[Settings.RELAY_URI] == null) ConnectionInfo("Синхронизация", false, "войдите в аккаунт")
@@ -653,8 +680,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                 platform.onTimersChanged(t)
                 habits.value = withContext(Dispatchers.Default) { loadHabits() }
                 withContext(Dispatchers.Default) {
-                    malAnime.value = loadMal(MediaKind.ANIME)
-                    malManga.value = loadMal(MediaKind.MANGA)
+                    refreshMal()
                     dataStart.value = loadDataStart()
                     allTimeGames.value = loadAllTimeGames()
                 }

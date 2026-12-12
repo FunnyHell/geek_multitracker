@@ -231,8 +231,12 @@ private fun MalScreen(vm: AppViewModel, width: WidthClass, kind: MediaKind) {
                 RankList(readers, color)
             }
         }
+        MalMergeBanner(vm)
         if (items.isEmpty()) {
-            EmptyHint("Список пуст. Подключите MyAnimeList в настройках — он подтянется вместе с историей по датам.")
+            EmptyHint(
+                "Список пуст. Найдите тайтл ниже и добавьте его — вход никуда не нужен. " +
+                    "Если у вас есть список на MyAnimeList, войдите в настройках: он подтянется вместе с историей по датам.",
+            )
         } else {
             MyList(vm, items, kind, color, onOpen = { nav.open(MalRef(kind, it.malId)) })
         }
@@ -288,7 +292,6 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         message?.let { Text(it, color = if (it.startsWith("Ошибка")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
-        val canMark = vm.malConnected
         groups[selected].orEmpty().forEach { item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -311,7 +314,7 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
                     }
                 }
                 RatingButton(ratings[item.mediaId] ?: 0, { vm.rate(rk, item.mediaId, it) }, fallback = item.score, fallbackLabel = " MAL")
-                if (canMark && item.status != MalListStatus.DROPPED) {
+                if (item.status != MalListStatus.DROPPED) {
                     ProgressStepper(item.progress, item.total, enabled = busy == null) { n ->
                         busy = item.mediaId
                         scope.launch {
@@ -322,7 +325,6 @@ private fun MyList(vm: AppViewModel, items: List<MalListItem>, kind: MediaKind, 
                 }
             }
         }
-        if (!canMark) EmptyHint("Чтобы отмечать серии отсюда, войдите в MyAnimeList в настройках.")
     }
 }
 

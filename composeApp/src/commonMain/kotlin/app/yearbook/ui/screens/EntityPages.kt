@@ -67,6 +67,7 @@ fun EntityHost(vm: AppViewModel, width: WidthClass): Boolean {
         Entity.Deadlock -> EntityScaffold(vm, "Deadlock") { DeadlockScreen(vm, width) }
         is Entity.DeadlockPlayer -> androidx.compose.runtime.key(e) { EntityScaffold(vm, "Deadlock · игрок") { DeadlockScreen(vm, width, e.accountId) } }
         is Entity.Friends -> EntityScaffold(vm, "Друзья") { FriendsScreen(vm, width) }
+        is Entity.MalMerge -> EntityScaffold(vm, "Список здесь и в MyAnimeList") { MalMergeScreen(vm) }
         is Entity.Compare -> EntityScaffold(vm, "Сравнение компании") { CompareScreen(vm, e.nicks, width) }
         is Entity.Friend -> androidx.compose.runtime.key(e) { EntityScaffold(vm, e.nick) { FriendPage(vm, e.nick, width) } }
         is Entity.Search -> SearchPage(vm, e.query)

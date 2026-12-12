@@ -170,6 +170,9 @@ flowchart LR
 
 - OAuth2 PKCE (MAL поддерживает только метод `plain`, это учитывается в `OAuthPkce`).
 - `/users/@me/animelist` и `/users/@me/mangalist` с `fields=list_status,genres,num_episodes,num_chapters,num_volumes,average_episode_duration`, с пагинацией. Инкрементально: сравниваем `list_status.updated_at` с сохранённым.
+- **Вход в MAL не обязателен.** Без него список ведётся под `Ids.malLocalAccount` (`MalListService`, каталог — по Client ID). После входа
+  `MalMerge` сам сводит совпавшие тайтлы и те, что в MAL с тех пор не менялись; остальное ждёт выбора на экране `MalMergeScreen`, без
+  которого в MAL ничего не пишется. Истории двух списков статистика сводит в одну ленту (`AnalyticsRepository.mixedMal`), серии не задваиваются.
 - Каждое изменение записывается как **наблюдение** `mal_progress_observation` с абсолютными значениями. Дневные дельты (серии, главы, тома) считаются в запросе. Оценка времени просмотра: Δсерий × `average_episode_sec`.
 
 ### 4.5 Ручной трекер

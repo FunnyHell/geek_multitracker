@@ -25,6 +25,8 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Общие элементы: `SectionCard`, `EmptyHint`, `StatusMessage`, `RankList` (charts), `Fmt` (часы, даты, падежи: `Fmt.plural`),
   `CategoryColors.of(...)`, `NumberStyle`.
 - Состояние и действия — `AppViewModel` (`graph`, `platform`, `compute(PeriodChoice)`, `io { }`).
+- Аниме и манга работают без входа в MAL: локальный список — аккаунт `Ids.malLocalAccount`, сведение после входа — `MalMerge`
+  (`collector/mal/MalList.kt`). `graph.malList()` есть всегда, вход проверяет `graph.malConnected`.
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
 
 ## Сборка и проверки (Windows, PowerShell или Git Bash)

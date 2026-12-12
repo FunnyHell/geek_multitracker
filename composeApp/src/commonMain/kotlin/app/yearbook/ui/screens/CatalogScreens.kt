@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -155,7 +156,9 @@ fun MalDetailsPage(vm: AppViewModel, ref: MalRef, nav: MalNav, width: WidthClass
             if (error != null) StatusMessage("Ошибка: $error") else Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return@Column
         }
-        val mine = vm.myListItem(d.kind, d.malId)
+        val myList by (if (d.kind == MediaKind.ANIME) vm.malAnime else vm.malManga).collectAsState()
+        val merge by vm.malMerge.collectAsState()
+        val mine = myList.firstOrNull { it.malId == d.malId }
         val wide = width != WidthClass.COMPACT
         val cover = @Composable { m: Modifier -> RemoteImage(vm, d.imageUrl, d.title, m.aspectRatio(0.7f), RoundedCornerShape(12.dp)) }
         val head = @Composable {
@@ -180,8 +183,30 @@ fun MalDetailsPage(vm: AppViewModel, ref: MalRef, nav: MalNav, width: WidthClass
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Моя оценка", style = MaterialTheme.typography.bodyMedium)
                         RatingButton(ratings[mine.mediaId] ?: 0, { vm.rate(rk, mine.mediaId, it) }, fallback = mine.score, fallbackLabel = " MAL")
-                        if (vm.malConnected && mine.status != MalListStatus.DROPPED) ProgressStepper(mine.progress, mine.total, enabled = true) { n ->
+                        if (mine.status != MalListStatus.DROPPED) ProgressStepper(mine.progress, mine.total, enabled = true) { n ->
                             scope.launch { message = "…"; message = runCatching { vm.malSetProgress(mine, n) }.getOrElse { "Ошибка: ${it.message}" } }
+                        }
+                    }
+                    var statusMenu by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box {
+                            TextButton(onClick = { statusMenu = true }) { Text("Сменить статус") }
+                            DropdownMenu(statusMenu, { statusMenu = false }) {
+                                statusesOf(d.kind).filter { it != mine.status }.forEach { st ->
+                                    DropdownMenuItem(text = { Text(statusName(st)) }, onClick = {
+                                        statusMenu = false
+                                        scope.launch { message = "…"; message = runCatching { vm.malSetStatus(mine, st) }.getOrElse { "Ошибка: ${it.message}" } }
+                                    })
+                                }
+                            }
+                        }
+                        // Запись из MAL отсюда не удаляем: её убирают на сайте.
+                        if (mine.isLocal && merge.none { it.here.mediaId == mine.mediaId && it.mal != null }) {
+                            var confirm by remember { mutableStateOf(false) }
+                            TextButton(onClick = {
+                                if (!confirm) confirm = true
+                                else scope.launch { message = runCatching { vm.malRemove(mine) }.getOrElse { "Ошибка: ${it.message}" } }
+                            }) { Text(if (confirm) "Точно убрать вместе с отметками?" else "Убрать из списка") }
                         }
                     }
                 } else {

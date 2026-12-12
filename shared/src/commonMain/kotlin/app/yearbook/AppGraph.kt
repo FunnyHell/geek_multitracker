@@ -147,7 +147,6 @@ class AppGraph(
 
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 
-    /** Свой список MAL и отметка прогресса; null — если вход в MAL не выполнен. */
     /** Ключи внешних API: свой → встроенный → сервер. */
     val account by lazy { app.yearbook.account.AccountService(http, settings, vault) { identity.deviceId } }
     val social by lazy { app.yearbook.social.SocialService(account) }
@@ -184,12 +183,24 @@ class AppGraph(
         app.yearbook.collector.mal.MalCatalog(http, p.clientId, tokens(p), sql, clock::nowMs)
     }
 
-    fun malList(): MalListService? = malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
-        MalListService(MalWebApi(http, t), ingest, sql) {
-            val now = clock.nowMs()
-            Calendar.localDate(now, clock.utcOffsetMinutes(now)).toString()
-        }
+    /** Клиент MAL от имени пользователя; null — вход не выполнен. */
+    private fun malApi(): MalWebApi? = malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { MalWebApi(http, it) }
+
+    val malConnected: Boolean get() = malApi() != null
+
+    /** Свой список аниме и манги: со входом отметки уходят в MAL, без него ведутся локально. */
+    fun malList(): MalListService = malListService(malApi())
+
+    /** Только чтение списка: без обращения к хранилищу секретов. */
+    fun malListOffline(): MalListService = malListService(null)
+
+    private fun malListService(api: MalWebApi?) = MalListService(api, ingest, sql, clock::nowMs) {
+        val now = clock.nowMs()
+        Calendar.localDate(now, clock.utcOffsetMinutes(now)).toString()
     }
+
+    /** Сведение локального списка с MAL. */
+    fun malMerge() = app.yearbook.collector.mal.MalMerge(malApi(), ingest, sql)
 
     /** Облачные коллекторы, для которых есть настройки и вход. Процессные — платформенные, их добавляет хост. */
     fun cloudCollectors(): List<ActivityCollector> = buildList {
@@ -201,9 +212,7 @@ class AppGraph(
         spotifyProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
             add(SpotifyCollector(SpotifyWebApi(http, t), ingest, sql, clock::nowMs))
         }
-        malProvider()?.let(::tokens)?.takeIf { it.hasTokens() }?.let { t ->
-            add(MalCollector(MalWebApi(http, t), ingest, sql))
-        }
+        malApi()?.let { add(MalCollector(it, ingest, sql)) }
         val sources = buildList<GameMetadataSource> {
             val igdbId = settings[Settings.IGDB_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.igdbClientId
             val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()

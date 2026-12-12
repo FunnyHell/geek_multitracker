@@ -41,7 +41,6 @@ import app.yearbook.android.MainActivity
 import app.yearbook.android.TimerService
 import app.yearbook.android.YearbookApplication
 import app.yearbook.collector.mal.MalListItem
-import app.yearbook.collector.mal.MalListService
 import app.yearbook.core.Calendar
 import app.yearbook.core.Period
 import app.yearbook.domain.ActivityCategory
@@ -203,16 +202,10 @@ private val kindKey = ActionParameters.Key<String>("kind")
 
 private fun inProgress(context: Context): List<MalListItem> {
     val g = graph(context)
-    val local = MalListService(OfflineMal, g.ingest, g.sql) { "" }
+    val local = g.malListOffline()
     return (local.list(MediaKind.ANIME).filter { it.status == MalListStatus.WATCHING } +
         local.list(MediaKind.MANGA).filter { it.status == MalListStatus.READING })
         .sortedByDescending { it.updatedAtMs }.take(4)
-}
-
-private object OfflineMal : app.yearbook.collector.mal.MalApi {
-    override suspend fun me() = error("offline")
-    override suspend fun animeList() = emptyList<app.yearbook.collector.mal.MalEntry>()
-    override suspend fun mangaList() = emptyList<app.yearbook.collector.mal.MalEntry>()
 }
 
 class PlusOneAction : ActionCallback {
@@ -221,7 +214,7 @@ class PlusOneAction : ActionCallback {
         val kind = parameters[kindKey]?.let(MediaKind::valueOf) ?: return
         withContext(Dispatchers.IO) {
             val g = graph(context)
-            val service = g.malList() ?: return@withContext
+            val service = g.malList()
             val item = service.list(kind).firstOrNull { it.mediaId == mediaId } ?: return@withContext
             runCatching { service.addProgress(item, 1) }
         }
@@ -232,13 +225,12 @@ class PlusOneAction : ActionCallback {
 class MediaWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val items = withContext(Dispatchers.IO) { runCatching { inProgress(context) }.getOrDefault(emptyList()) }
-        val connected = withContext(Dispatchers.IO) { runCatching { graph(context).malList() != null }.getOrDefault(false) }
         provideContent {
             GlanceTheme {
                 Card {
                     Column(GlanceModifier.fillMaxSize()) {
                         Title("Смотрю и читаю")
-                        if (items.isEmpty()) Body(if (connected) "Нет тайтлов в процессе" else "Войдите в MyAnimeList в приложении")
+                        if (items.isEmpty()) Body("Нет тайтлов в процессе")
                         items.forEach { m ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth().padding(vertical = 3.dp)) {
                                 Column(GlanceModifier.defaultWeight()) {
@@ -247,7 +239,7 @@ class MediaWidget : GlanceAppWidget() {
                                     val total = if (m.kind == MediaKind.ANIME) m.totalEpisodes else m.totalChapters
                                     Title("$unit ${m.progress}${total?.let { " из $it" } ?: ""}")
                                 }
-                                if (connected) Button("+1", onClick = actionRunCallback<PlusOneAction>(actionParametersOf(mediaKey to m.mediaId, kindKey to m.kind.name)))
+                                Button("+1", onClick = actionRunCallback<PlusOneAction>(actionParametersOf(mediaKey to m.mediaId, kindKey to m.kind.name)))
                             }
                         }
                     }

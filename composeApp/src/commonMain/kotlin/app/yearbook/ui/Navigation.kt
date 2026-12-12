@@ -26,6 +26,8 @@ sealed interface Entity {
     data class DeadlockPlayer(val accountId: Long) : Entity
     /** Друзья: заявки, список, свой профиль (на телефоне — из настроек аккаунта). */
     data object Friends : Entity
+    /** Расхождения своего списка аниме и манги с MyAnimeList. */
+    data object MalMerge : Entity
     /** Сравнение компании: вы и несколько друзей сразу (пустой список — все, кто делится статистикой). */
     data class Compare(val nicks: List<String> = emptyList()) : Entity
     /** Сравнение с другом. */

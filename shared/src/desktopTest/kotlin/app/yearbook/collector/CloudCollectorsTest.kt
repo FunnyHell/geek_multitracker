@@ -29,6 +29,7 @@ import app.yearbook.ingest.Ingest
 import app.yearbook.sync.DeviceIdentity
 import app.yearbook.sync.SyncWriter
 import app.yearbook.testing.JdbcSqlPort
+import app.yearbook.collector.mal.*
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -134,6 +135,131 @@ class CloudCollectorsTest {
         val stats = StatsCalculator.compute(AnalyticsRepository(sql) { now }.load(Period.year(2026, 180)))
         assertEquals(14, stats.animeEpisodes)
         assertTrue(stats.animeGenres.any { it.name == "Fantasy" })
+    }
+
+    /** MAL с памятью: PATCH меняет список, как на сайте. */
+    private inner class LiveMal(vararg entries: MalEntry) : MalApi {
+        val anime = entries.associateBy { it.malId }.toMutableMap()
+        val patches = mutableListOf<MalProgressUpdate>()
+        override suspend fun me() = 1L to "me"
+        override suspend fun animeList() = anime.values.toList()
+        override suspend fun mangaList() = emptyList<MalEntry>()
+        override suspend fun updateProgress(update: MalProgressUpdate): Long {
+            patches += update
+            val old = anime[update.malId] ?: entry(update.malId, 0, MalListStatus.PLAN_TO_WATCH, now)
+            anime[update.malId] = old.copy(
+                status = update.status ?: old.status, progressEpisodes = update.episodes ?: old.progressEpisodes, updatedAtMs = now,
+            )
+            return now
+        }
+    }
+
+    private fun entry(id: Long, episodes: Int, status: MalListStatus, updated: Long) = MalEntry(
+        MediaKind.ANIME, id, "Title $id", null, null, "tv", 12, null, null, 1440, null, null, listOf("Drama"),
+        status, 0, episodes, 0, 0, false, null, null, updated,
+    )
+
+    private fun details(id: Long) = MalCatalog.parseDetails(
+        MediaKind.ANIME,
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"id":$id,"title":"Title $id","num_episodes":12,"average_episode_duration":1440}"""),
+    )
+
+    private fun list(api: MalApi?) = MalListService(api, ingest, sql, { now }) { "2026-06-01" }
+    private fun watched() = StatsCalculator.compute(AnalyticsRepository(sql) { now }.load(Period.year(2026, 180))).animeEpisodes
+    private fun item(api: MalApi?, id: Long) = list(api).list(MediaKind.ANIME).single { it.malId == id }
+    private suspend fun mark(api: MalApi?, id: Long, value: Int) { now += 60_000; list(api).setProgress(item(api, id), value) }
+
+    @Test
+    fun localListWorksWithoutMal() = runBlocking {
+        list(null).addToList(details(1), MalListStatus.WATCHING)
+        mark(null, 1, 1); mark(null, 1, 3); mark(null, 1, 2); mark(null, 1, 3)
+        assertEquals(3, watched(), "откат и повтор не считаются дважды")
+        assertEquals(MalListStatus.WATCHING, item(null, 1).status)
+        mark(null, 1, 12)
+        assertEquals(MalListStatus.COMPLETED, item(null, 1).status)
+        now += 1
+        list(null).addToList(details(2), MalListStatus.COMPLETED)
+        assertEquals(12, item(null, 2).progress)
+        assertEquals(12, watched(), "просмотренное когда-то раньше не попадает в этот год")
+        now += 1
+        list(null).setStatus(item(null, 2), MalListStatus.DROPPED)
+        assertEquals(MalListStatus.DROPPED, item(null, 2).status)
+        list(null).removeLocal(item(null, 1))
+        assertEquals(0, watched())
+        assertEquals(0L, count("SELECT COUNT(*) FROM integration_account"))
+    }
+
+    @Test
+    fun loginMergesListsAndAsksOnlyAboutDisputes() = runBlocking {
+        val old = now - 30 * Calendar.DAY_MS
+        for (id in 1L..4L) { now += 1; list(null).addToList(details(id), MalListStatus.WATCHING) }
+        mark(null, 1, 5)      // в MAL столько же
+        mark(null, 2, 4)      // в MAL 9: спор
+        mark(null, 3, 6)      // в MAL 2: спор
+        mark(null, 4, 3)      // в MAL нет
+        assertEquals(18, watched())
+        val w = MalListStatus.WATCHING
+        val mal = LiveMal(entry(1, 5, w, old), entry(2, 9, w, old), entry(3, 2, w, old), entry(5, 7, w, old))
+        assertTrue(MalMerge(mal, ingest, sql).pending().isEmpty(), "до импорта списка MAL спрашивать не о чем")
+
+        now += 60_000
+        val c = MalCollector(mal, ingest, sql)
+        c.collect()
+        assertTrue(mal.patches.isEmpty(), "без выбора пользователя в MAL ничего не уходит")
+        val merge = MalMerge(mal, ingest, sql)
+        val pending = merge.pending().associateBy { it.here.malId }
+        assertEquals(setOf(2L, 3L, 4L), pending.keys)
+        assertEquals(9, pending.getValue(2).mal!!.progress)
+        assertEquals(null, pending.getValue(4).mal)
+        assertEquals(5, list(mal).list(MediaKind.ANIME).size, "тайтл из двух списков показывается один раз")
+        assertEquals(5 + 9 + 6 + 3 + 7, watched(), "серии из двух списков не складываются")
+
+        merge.resolve(pending.getValue(2), MalChoice.MAL)
+        merge.resolve(pending.getValue(3), MalChoice.HERE)
+        merge.resolve(pending.getValue(4), MalChoice.KEEP_HERE)
+        assertTrue(merge.pending().isEmpty())
+        assertEquals(9, item(mal, 2).progress)
+        assertEquals(6, mal.anime.getValue(3).progressEpisodes)
+        assertEquals(listOf(3L), mal.patches.map { it.malId })
+        assertEquals(30, watched())
+
+        mark(mal, 4, 4)       // остался здесь: в MAL не уходит
+        mark(mal, 2, 10)      // обычная отметка со входом
+        assertEquals(listOf(3L, 2L), mal.patches.map { it.malId })
+        now += 60_000
+        c.collect()
+        assertTrue(merge.pending().isEmpty())
+        assertEquals(32, watched())
+    }
+
+    @Test
+    fun choosingLowerProgressRemovesExtraEpisodes() = runBlocking {
+        val mal = LiveMal(entry(1, 9, MalListStatus.WATCHING, now - Calendar.DAY_MS), entry(2, 2, MalListStatus.WATCHING, now - Calendar.DAY_MS))
+        list(null).addToList(details(1), MalListStatus.WATCHING)
+        now += 1
+        list(null).addToList(details(2), MalListStatus.WATCHING)
+        mark(null, 1, 4); mark(null, 2, 6)
+        now += 60_000
+        MalCollector(mal, ingest, sql).collect()
+        val merge = MalMerge(mal, ingest, sql)
+        for (p in merge.pending()) merge.resolve(p, if (p.here.malId == 1L) MalChoice.HERE else MalChoice.MAL)
+        assertEquals(4 + 2, watched())
+    }
+
+    @Test
+    fun marksMadeOfflineGoToMalWhenNothingChangedThere() = runBlocking {
+        val mal = LiveMal(entry(1, 5, MalListStatus.WATCHING, now - Calendar.DAY_MS))
+        MalCollector(mal, ingest, sql).collect()
+        assertEquals(5, watched())
+        mark(null, 1, 7)      // устройство без входа: список MAL пришёл синхронизацией
+        assertEquals(7, watched())
+        assertEquals(7, item(null, 1).progress)
+        now += 60_000
+        MalCollector(mal, ingest, sql).collect()
+        assertEquals(7, mal.anime.getValue(1).progressEpisodes)
+        assertTrue(MalMerge(mal, ingest, sql).pending().isEmpty())
+        mark(mal, 1, 8)
+        assertEquals(8, watched())
     }
 
     @Test

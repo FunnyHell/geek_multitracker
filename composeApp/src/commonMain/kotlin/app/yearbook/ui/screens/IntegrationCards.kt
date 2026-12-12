@@ -132,6 +132,7 @@ fun OAuthCard(
     builtIn: String?,
     registerUrl: String,
     registerSteps: List<String>,
+    hint: String? = null,
 ) {
     val (message, run) = rememberRunner()
     var ownId by remember { mutableStateOf(vm.setting(clientIdKey).orEmpty()) }
@@ -153,6 +154,7 @@ fun OAuthCard(
                 }
             }
             if (connected) OutlinedButton(onClick = onClick) { Text("Войти заново") } else Button(onClick = onClick) { Text("Войти в $title") }
+            if (!connected && hint != null) EmptyHint(hint)
             if (!connected) EmptyHint("Откроется браузер: войдите и разрешите доступ — окно можно будет закрыть.")
         } else {
             EmptyHint("Один раз зарегистрируйте своё приложение у $title — это бесплатно. Потом здесь останется только кнопка «Войти».")
@@ -199,6 +201,7 @@ fun MalCard(vm: AppViewModel) = OAuthCard(
         "Homepage URL — любой, например https://localhost",
         "Остальные поля — произвольно",
     ),
+    hint = "Вход не обязателен: аниме и мангу можно вести прямо здесь. После входа списки объединятся, а о расхождениях приложение спросит.",
 )
 
 /** Жанры и обложки игр вне Steam. Необязательно, поэтому свёрнуто. */

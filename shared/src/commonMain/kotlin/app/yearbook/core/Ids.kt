@@ -56,6 +56,8 @@ object Ids {
     fun spotify(type: String, spotifyId: String) = v5("spotify-$type:$spotifyId")
     fun playbackContext(uri: String) = v5("context:$uri")
     fun spotifyPlay(accountId: String, playedAtMs: Long) = v5("play:$accountId:$playedAtMs")
+    /** Владелец списка аниме и манги без входа в MAL; один на все свои устройства. Строки в integration_account у него нет. */
+    val malLocalAccount = account("MAL", "local")
     fun malMedia(kind: String, malId: Long) = v5("mal-$kind:$malId")
     fun malListEntry(accountId: String, mediaId: String) = v5("mal-list:$accountId:$mediaId")
     fun malObservation(accountId: String, mediaId: String, malUpdatedAtMs: Long) =

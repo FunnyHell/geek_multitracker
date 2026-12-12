@@ -1,6 +1,7 @@
 package app.yearbook.analytics
 
 import app.yearbook.core.CivilDate
+import app.yearbook.core.Ids
 import app.yearbook.core.Period
 import app.yearbook.domain.SessionSource
 import app.yearbook.sql.SqlPort
@@ -25,7 +26,7 @@ class PlayRow(
 
 class TrackArtist(val trackId: String, val artistId: String, val artistName: String, val imageUrl: String?)
 
-class MalDeltaRow(
+data class MalDeltaRow(
     val mediaId: String, val title: String, val kind: String, val imageUrl: String?, val at: Long, val offsetMin: Int,
     val deltaEpisodes: Int, val deltaChapters: Int, val deltaVolumes: Int, val averageEpisodeSec: Int?,
 )
@@ -148,17 +149,17 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
                        o.progress_volumes - LAG(o.progress_volumes, 1, CASE WHEN o.is_baseline THEN o.progress_volumes ELSE 0 END) OVER w,
                        m.average_episode_sec
                 FROM mal_progress_observation o JOIN mal_media m ON m.id = o.media_id
-                WHERE o.is_deleted = 0
+                WHERE o.is_deleted = 0 AND o.media_id NOT IN ($MAL_MIXED)
                 WINDOW w AS (PARTITION BY o.account_id, o.media_id ORDER BY o.mal_updated_at)
             ) WHERE mal_updated_at >= ? AND mal_updated_at < ?
             """.trimIndent(),
-            listOf(period.start, period.end),
+            listOf(Ids.malLocalAccount, Ids.malLocalAccount, period.start, period.end),
         ) {
             MalDeltaRow(
                 it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3), it.long(4)!!, it.long(5)!!.toInt(),
                 it.long(6)!!.toInt(), it.long(7)!!.toInt(), it.long(8)!!.toInt(), it.long(9)?.toInt(),
             )
-        }.filter { it.deltaEpisodes > 0 || it.deltaChapters > 0 || it.deltaVolumes > 0 }
+        }.plus(mixedMal(period)).filter { it.deltaEpisodes > 0 || it.deltaChapters > 0 || it.deltaVolumes > 0 }
 
         val steamDaily = sql.query(
             """
@@ -200,6 +201,54 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
 
         return ActivityData(period, games, habits, apps, plays, trackArtists, artistGenres, gameGenres, mal, malGenres, steamDaily, watches, videos)
     }
+
+    private companion object {
+        /** Тайтлы с отметками и в локальном списке, и в MAL. Два параметра: [Ids.malLocalAccount] дважды. */
+        const val MAL_MIXED = "SELECT media_id FROM mal_progress_observation WHERE is_deleted = 0 AND account_id = ? " +
+            "INTERSECT SELECT media_id FROM mal_progress_observation WHERE is_deleted = 0 AND account_id <> ?"
+    }
+
+    private class MalObs(val row: MalDeltaRow, val local: Boolean, val baseline: Boolean)
+
+    /**
+     * Тайтлы, которые отмечались и локально (без входа), и в MAL: две истории одного просмотра. Наблюдения сводятся
+     * в одну ленту, и засчитывается только прогресс сверх уже достигнутого — серия не считается дважды.
+     * После последней локальной отметки лента одна, и дельты снова обычные (работает пересмотр).
+     */
+    private fun mixedMal(period: Period): List<MalDeltaRow> = sql.query(
+        """
+        SELECT o.media_id, m.title, m.kind, m.image_url, o.mal_updated_at, o.utc_offset_min,
+               o.progress_episodes, o.progress_chapters, o.progress_volumes, m.average_episode_sec, o.account_id, o.is_baseline
+        FROM mal_progress_observation o JOIN mal_media m ON m.id = o.media_id
+        WHERE o.is_deleted = 0 AND o.media_id IN ($MAL_MIXED)
+        ORDER BY o.mal_updated_at
+        """.trimIndent(),
+        listOf(Ids.malLocalAccount, Ids.malLocalAccount),
+    ) {
+        MalObs(
+            MalDeltaRow(
+                it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3), it.long(4)!!, it.long(5)!!.toInt(),
+                it.long(6)!!.toInt(), it.long(7)!!.toInt(), it.long(8)!!.toInt(), it.long(9)?.toInt(),
+            ),
+            local = it.string(10) == Ids.malLocalAccount, baseline = it.long(11) == 1L,
+        )
+    }.groupBy { it.row.mediaId }.values.flatMap { obs ->
+        val lastLocal = obs.indexOfLast { it.local }
+        var ep = 0; var ch = 0; var vol = 0
+        obs.mapIndexed { i, o ->
+            val r = o.row
+            // Базовое наблюдение — прогресс, набранный раньше: он поднимает планку, но в статистику не идёт.
+            val skip = o.baseline && (o.local || i == 0)
+            val delta = if (skip) r.copy(deltaEpisodes = 0, deltaChapters = 0, deltaVolumes = 0)
+            else r.copy(deltaEpisodes = r.deltaEpisodes - ep, deltaChapters = r.deltaChapters - ch, deltaVolumes = r.deltaVolumes - vol)
+            if (i <= lastLocal) {
+                ep = maxOf(ep, r.deltaEpisodes); ch = maxOf(ch, r.deltaChapters); vol = maxOf(vol, r.deltaVolumes)
+            } else {
+                ep = r.deltaEpisodes; ch = r.deltaChapters; vol = r.deltaVolumes
+            }
+            delta
+        }
+    }.filter { it.at >= period.start && it.at < period.end }
 
     private fun linkGenres(table: String, key: String): Map<String, List<String>> =
         sql.query(
