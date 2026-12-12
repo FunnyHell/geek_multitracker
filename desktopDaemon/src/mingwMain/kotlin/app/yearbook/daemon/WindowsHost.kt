@@ -107,7 +107,10 @@ import platform.windows.WNDCLASSW
 import platform.windows.WPARAM
 import platform.posix.getenv
 
-actual fun createNativeHost(): NativeHost = WindowsHost()
+actual fun createNativeHost(): NativeHost {
+    app.yearbook.net.WindowsProxy.install()
+    return WindowsHost()
+}
 
 /** Win32: Toolhelp32 + EnumWindows, DPAPI, значок через Shell_NotifyIconW, автозапуск через HKCU\…\Run. */
 class WindowsHost : NativeHost {

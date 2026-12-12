@@ -66,8 +66,13 @@ class CollectorHost(
     private val collectors: List<ActivityCollector>,
     private val leases: LeaseManager,
     private val nowMs: () -> Long,
+    private val alerts: AuthAlerts? = null,
+    /** Сервис просит войти заново: показать уведомление. */
+    private val onAuthProblem: (AuthProblem) -> Unit = {},
     private val state: () -> HostState = { HostState() },
 ) {
+    init { alerts?.retain(collectors.map { it.id }) }
+
     private val _status = MutableStateFlow(collectors.associate { it.id to CollectorStatus(it.id) })
     val status: StateFlow<Map<String, CollectorStatus>> = _status
     private val jobs = ArrayList<Job>()
@@ -114,7 +119,13 @@ class CollectorHost(
                 return
             }
         }
-        c.collect()
+        try {
+            c.collect()
+        } catch (e: AuthRequiredException) {
+            alerts?.failed(c.id, e.message.orEmpty())?.let(onAuthProblem)
+            throw e
+        }
+        alerts?.worked(c.id)
         update(c.id) { it.copy(lastSuccessAt = nowMs(), lastError = null, needsAuth = false, skippedByLease = false) }
     }
 

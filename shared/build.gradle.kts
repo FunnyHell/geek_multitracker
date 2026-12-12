@@ -19,7 +19,10 @@ kotlin {
     jvm("desktop") {
         compilerOptions { jvmTarget = JvmTarget.JVM_17 }
     }
-    mingwX64()
+    mingwX64 {
+        // Нативным тестам нужна та же SQLite, что собирается для демона.
+        binaries.getTest("DEBUG").linkerOpts("-L" + rootProject.file("desktopDaemon/build/sqlite/mingwX64").absolutePath)
+    }
     linuxX64()
 
     applyDefaultHierarchyTemplate()
@@ -134,3 +137,5 @@ sqldelight {
     }
     linkSqlite.set(true)
 }
+
+tasks.matching { it.name == "linkDebugTestMingwX64" }.configureEach { dependsOn(":desktopDaemon:buildSqliteMingwX64") }

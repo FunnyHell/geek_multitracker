@@ -35,7 +35,10 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val graph = app.graph
         runCatching { graph.connections.sync() } // ключи и входы с других устройств — до сбора
         val collectors = graph.cloudCollectors() + UsageStatsCollector(applicationContext, graph.ingest, graph.sql, graph.clock::nowMs)
-        val host = CollectorHost(collectors, graph.leases, graph.clock::nowMs)
+        val host = CollectorHost(
+            collectors, graph.leases, graph.clock::nowMs, graph.authAlerts,
+            onAuthProblem = { AuthProblemNotifier.show(applicationContext, it) },
+        )
         for (c in collectors) {
             runCatching { c.start(); host.runOnce(c) }
         }

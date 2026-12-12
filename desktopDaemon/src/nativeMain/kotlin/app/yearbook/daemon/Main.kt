@@ -119,7 +119,10 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
             if (graph.settings.flag(Settings.COLLECT_PROCESSES, default = true)) add(processCollector)
             addAll(graph.cloudCollectors())
         }
-        val h = CollectorHost(collectors, graph.leases, graph.clock::nowMs) {
+        val h = CollectorHost(
+            collectors, graph.leases, graph.clock::nowMs, graph.authAlerts,
+            onAuthProblem = { host.notify("Нужно войти заново: ${it.service}", "${it.reason.replaceFirstChar { c -> c.uppercase() }}. Нажмите, чтобы открыть Yearbook.") },
+        ) {
             HostState(onBattery = false, gameRunning = processCollector.gameRunning)
         }
         h.start(scope)

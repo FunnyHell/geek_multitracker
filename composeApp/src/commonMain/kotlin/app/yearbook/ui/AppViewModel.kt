@@ -1,5 +1,7 @@
 package app.yearbook.ui
 
+import app.yearbook.account.ConnectionSync
+import app.yearbook.collector.AuthProblem
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.coroutines.asFlow
@@ -439,6 +441,31 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     fun refreshConnections() = io { connections.value = loadConnections() }
 
+    /** Сервисы, которым нужен повторный вход. Отметку ставит фоновый сбор, поэтому перечитываем по таймеру. */
+    val authProblems = MutableStateFlow<List<AuthProblem>>(emptyList())
+
+    private fun refreshAuthProblems() {
+        val now = graph.authAlerts.current()
+        if (now == authProblems.value) return
+        authProblems.value = now
+        refreshConnections()
+    }
+
+    /** Войти в сервис заново прямо из плашки; null — вход через браузер для него не предусмотрен. */
+    fun loginProvider(service: String): String? = when (service) {
+        ConnectionSync.SPOTIFY -> "spotify"
+        ConnectionSync.MAL -> "mal"
+        else -> null
+    }
+
+    suspend fun relogin(service: String): Result<Unit> = withContext(Dispatchers.Default) {
+        platform.login(loginProvider(service) ?: error("нет входа через браузер")).onSuccess {
+            graph.authAlerts.clear(service) // если вход не помог, сбор поставит отметку снова
+            platform.reloadCollectors()
+            refreshAuthProblems()
+        }
+    }
+
     private fun ago(ms: Long?): String {
         if (ms == null || ms <= 0) return "данных пока нет"
         val d = graph.clock.nowMs() - ms
@@ -455,7 +482,12 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     private fun maxOf(sqlText: String): Long? = graph.sql.queryOne(sqlText, emptyList()) { it.long(0) }
 
-    private fun loadConnections(): List<ConnectionInfo> = buildList {
+    private fun loadConnections(): List<ConnectionInfo> {
+        val problems = graph.authAlerts.current().associateBy { it.service }
+        return readConnections().map { c -> problems[c.name]?.takeIf { c.ok }?.let { c.copy(ok = false, text = "нужно внимание: ${it.reason}") } ?: c }
+    }
+
+    private fun readConnections(): List<ConnectionInfo> = buildList {
         val steamId = graph.settings[Settings.STEAM_ID]
         val steamKey = graph.vault.load(Settings.SECRET_STEAM_KEY) != null
         add(
@@ -704,6 +736,9 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.Default) {
+            while (true) { runCatching { refreshAuthProblems() }; delay(10_000) }
+        }
         viewModelScope.launch {
             combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p -> dashboard.value = compute(p) }
         }

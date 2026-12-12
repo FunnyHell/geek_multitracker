@@ -2,6 +2,7 @@ package app.yearbook.auth
 
 import app.yearbook.collector.AuthRequiredException
 import app.yearbook.net.Http.jsonOrThrow
+import app.yearbook.net.HttpStatusException
 import app.yearbook.net.get
 import app.yearbook.net.long
 import app.yearbook.net.str
@@ -86,7 +87,13 @@ class TokenManager(
 
     private suspend fun refresh(t: Tokens): Tokens {
         val refresh = t.refreshToken ?: throw AuthRequiredException("${provider.name}: сессия истекла")
-        val fresh = request("grant_type" to "refresh_token", "refresh_token" to refresh)
+        val fresh = try {
+            request("grant_type" to "refresh_token", "refresh_token" to refresh)
+        } catch (e: HttpStatusException) {
+            // 400 invalid_grant: доступ отозван или refresh_token устарел.
+            if (e.status == 400) throw AuthRequiredException("вход в ${provider.name} устарел, войдите заново")
+            throw e
+        }
         // Spotify может не вернуть новый refresh_token — оставляем прежний.
         return fresh.copy(refreshToken = fresh.refreshToken ?: refresh)
     }

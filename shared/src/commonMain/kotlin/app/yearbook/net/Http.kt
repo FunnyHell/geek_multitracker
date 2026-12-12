@@ -3,6 +3,8 @@ package app.yearbook.net
 import app.yearbook.collector.AuthRequiredException
 import app.yearbook.collector.RateLimitedException
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.statement.HttpResponse
@@ -30,14 +32,20 @@ import kotlin.time.Duration.Companion.seconds
 object Http {
     /**
      * Хост сервера аккаунта. К нему сначала идём напрямую, а системный прокси — запасной путь: VPN-прокси
-     * часто не пускает на домашний сервер или на нестандартный порт. Учитывает SystemProxy (десктоп).
+     * часто не пускает на домашний сервер или на нестандартный порт. См. [ProxyRules].
      */
     @Volatile
     var ownServerHost: String? = null
 
+    /** Свой движок вместо движка по умолчанию (Windows-демон: прокси системы). */
+    @Volatile
+    var engineFactory: (() -> HttpClientEngine)? = null
+
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun client(): HttpClient = HttpClient {
+    fun client(): HttpClient = engineFactory?.let { HttpClient(it()) { setup() } } ?: HttpClient { setup() }
+
+    private fun HttpClientConfig<*>.setup() {
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
             connectTimeoutMillis = 15_000
@@ -49,18 +57,26 @@ object Http {
     /** Проверка статуса: 401 → нужен вход, 429 → пауза по Retry-After, прочее → исключение с телом. */
     suspend fun HttpResponse.jsonOrThrow(service: String): JsonElement {
         when {
-            status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden ->
-                throw AuthRequiredException("$service: ${status.value} — требуется повторный вход")
+            status == HttpStatusCode.Unauthorized -> throw AuthRequiredException("вход или ключ больше не действует, подключите $service заново")
+            status == HttpStatusCode.Forbidden -> {
+                // Причина бывает и не во входе (подписка, регион, режим разработчика), поэтому показываем слова сервиса.
+                val text = runCatching { json.parseToJsonElement(bodyAsText()) }.getOrNull()
+                    ?.let { it["error"]["message"].str ?: it["message"].str ?: it["error"].str }
+                throw AuthRequiredException("$service отказал в доступе (403)" + (text?.let { ": ${it.take(200)}" } ?: ""))
+            }
             status == HttpStatusCode.TooManyRequests -> {
                 val retry = headers["Retry-After"]?.toLongOrNull() ?: 60
                 throw RateLimitedException(retry.seconds, "$service: превышен лимит запросов")
             }
-            !status.isSuccess() -> throw IllegalStateException("$service: HTTP ${status.value} ${bodyAsText().take(200)}")
+            !status.isSuccess() -> throw HttpStatusException(status.value, "$service: HTTP ${status.value} ${bodyAsText().take(200)}")
         }
         val text = bodyAsText()
         return if (text.isBlank()) JsonNull else json.parseToJsonElement(text)
     }
 }
+
+/** Ответ с ошибкой, для которой нет отдельного исключения. */
+class HttpStatusException(val status: Int, message: String) : IllegalStateException(message)
 
 // Null-безопасная навигация по JSON.
 operator fun JsonElement?.get(key: String): JsonElement? = (this as? JsonObject)?.get(key)

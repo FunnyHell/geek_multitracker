@@ -128,6 +128,7 @@ class AppGraph(
     val analytics = AnalyticsRepository(sql, clock::nowMs)
     val leases = LeaseManager(sql, writer, clock::nowMs)
     val settings = Settings(sql)
+    val authAlerts = app.yearbook.collector.AuthAlerts(sql, clock::nowMs)
     val http by lazy { Http.client() }
     val deviceName: String = settings[Settings.DEVICE_NAME] ?: profile.name
     val devicePlatform: String = profile.platform

@@ -27,6 +27,9 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Состояние и действия — `AppViewModel` (`graph`, `platform`, `compute(PeriodChoice)`, `io { }`).
 - Аниме и манга работают без входа в MAL: локальный список — аккаунт `Ids.malLocalAccount`, сведение после входа — `MalMerge`
   (`collector/mal/MalList.kt`). `graph.malList()` есть всегда, вход проверяет `graph.malConnected`.
+- Сеть: `Http.client()`, путь к хосту выбирает `ProxyRules` (системный прокси, запасной путь напрямую, свой сервер сначала напрямую).
+  Окно — `SystemProxy`, Windows-демон — `WindowsProxy` (WinHTTP сама прокси Windows не берёт). Клиентов мимо `Http.client()` для интернета не создавать.
+- «Нужно войти заново»: `AuthRequiredException` в коллекторе → `AuthAlerts` → уведомление (трей, Android) и плашка `AuthProblemBanner`.
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
   Новый ключ или вход добавлять в `ConnectionSync.GROUPS`, чтобы он переносился на другие устройства; удалять — через `vm.disconnect`/`saveSecret(key, null)`.
 
@@ -34,6 +37,7 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 
 ```bash
 ./gradlew :shared:desktopTest                      # ядро: JVM + настоящий SQLite
+./gradlew :shared:mingwX64Test                     # те же тесты нативно; живой прокси: YEARBOOK_PROXY_TEST=1
 ./gradlew :relayServer:test                        # API сервера (ktor testApplication)
 ./gradlew :composeApp:compileKotlinDesktop         # быстрая проверка UI
 ./gradlew :androidApp:assembleDebug

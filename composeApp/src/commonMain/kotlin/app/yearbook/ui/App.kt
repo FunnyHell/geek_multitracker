@@ -172,7 +172,13 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })
                             }
                         }
-                        app.yearbook.ui.screens.NewAppsBanner(vm, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                        androidx.compose.foundation.layout.Column(
+                            Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalAlignment = Alignment.End,
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                        ) {
+                            app.yearbook.ui.screens.AuthProblemBanner(vm, onOpenSettings = { vm.nav.clear(); destination = Destination.SETTINGS })
+                            app.yearbook.ui.screens.NewAppsBanner(vm, Modifier)
+                        }
                     }
                 }
             }
