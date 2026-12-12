@@ -19,6 +19,9 @@ RUN chmod +x gradlew \
       -Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.configuration-cache=false
 
 FROM eclipse-temurin:21-jre-noble
+# Связывает пакет в GHCR с репозиторием: без этого GITHUB_TOKEN не может опубликовать образ (denied).
+LABEL org.opencontainers.image.source="https://github.com/FunnyHell/geek_multitracker" \
+      org.opencontainers.image.description="Yearbook relay server: accounts, E2E sync, friends"
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin yearbook \
  && mkdir -p /data && chown yearbook /data
