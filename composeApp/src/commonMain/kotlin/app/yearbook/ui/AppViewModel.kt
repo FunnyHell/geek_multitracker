@@ -477,7 +477,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             else ConnectionInfo(
                 "Синхронизация", true,
                 peers.joinToString(", ") { (n, at) -> n + " (" + (at?.let { ago(it).removePrefix("данные ") } ?: "ещё не было") + ")" }
-                    .ifEmpty { "через relay" },
+                    .ifEmpty { "через сервер" },
             ),
         )
         if (!platform.isDesktop) {
@@ -486,7 +486,37 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
     fun setting(key: String): String? = graph.settings[key]
-    fun saveSetting(key: String, value: String?) = io { graph.settings[key] = value?.trim()?.ifEmpty { null } }
+    fun saveSetting(key: String, value: String?) = io {
+        graph.settings[key] = value?.trim()?.ifEmpty { null }
+        if (graph.connections.shares(key)) {
+            if (value.isNullOrBlank()) graph.connections.forgotten(key)
+            shareConnections()
+        }
+    }
+
+    /** Отправить изменённые ключи на другие устройства. Без связи уйдут при следующей синхронизации. */
+    private suspend fun shareConnections() { runCatching { graph.connections.sync() } }
+
+    /** Отключить сервис: здесь и, если подключения общие, на остальных устройствах. */
+    suspend fun disconnect(service: String): String = withContext(Dispatchers.Default) {
+        val shared = graph.connections.active
+        val sent = runCatching { graph.connections.disconnect(service) }.isSuccess
+        platform.reloadCollectors()
+        refreshConnections()
+        when {
+            !shared -> "$service отключён"
+            sent -> "$service отключён на всех ваших устройствах"
+            else -> "$service отключён здесь. На остальных отключится, когда появится связь с сервером"
+        }
+    }
+
+    suspend fun setShareConnections(enabled: Boolean): String = withContext(Dispatchers.Default) {
+        graph.connections.enabled = enabled
+        if (!enabled) return@withContext "Это устройство больше не делится подключениями. Текущие на нём остались."
+        val r = graph.connections.sync()
+        refreshConnections()
+        if (r.received.isEmpty()) "Подключения общие на всех ваших устройствах" else "Подключено: " + r.received.joinToString(", ")
+    }
     val gachaEnabled = MutableStateFlow(graph.settings[Settings.GACHA_ENABLED] == "true")
     fun setGachaEnabled(enabled: Boolean) {
         gachaEnabled.value = enabled
@@ -494,8 +524,10 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
     fun setAutostart(enabled: Boolean) = io { graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
     fun saveSecret(key: String, value: String?) = io {
-        if (value.isNullOrBlank()) graph.vault.delete(key) else graph.vault.save(key, value.trim().encodeToByteArray())
+        if (value.isNullOrBlank()) { graph.vault.delete(key); graph.connections.forgotten(key) }
+        else graph.vault.save(key, value.trim().encodeToByteArray())
         platform.reloadCollectors()
+        shareConnections()
     }
     fun hasSecret(key: String): Boolean = graph.vault.load(key) != null
 
@@ -513,6 +545,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             ?: error("Не похоже на SteamID64 или ссылку на профиль Steam")
         graph.settings[Settings.STEAM_ID] = id
         platform.reloadCollectors()
+        shareConnections()
         id
     }
 
@@ -520,6 +553,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         val id = platform.detectSteamId() ?: error("Локальный Steam не найден или в нём ещё не входили")
         graph.settings[Settings.STEAM_ID] = id
         platform.reloadCollectors()
+        shareConnections()
         return id
     }
 

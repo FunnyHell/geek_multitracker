@@ -13,6 +13,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +58,7 @@ fun AccountCard(vm: AppViewModel) {
             status = runCatching { withContext(Dispatchers.Default) { block() } }.getOrElse { "Ошибка: ${it.message}" }
             busy = false
             version++
+            vm.refreshConnections()
         }
     }
     SectionCard("Аккаунт и синхронизация") {
@@ -84,10 +86,26 @@ fun AccountCard(vm: AppViewModel) {
                 OutlinedButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Friends) }) { Text("Друзья →") }
                 TextButton(enabled = !busy, onClick = { act { account.logout(); vm.platform.reloadCollectors(); "Вы вышли из аккаунта" } }) { Text("Выйти") }
             }
+            ShareConnections(vm, busy, ::act)
             DeviceList(vm, v)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         StatusMessage(status)
+    }
+}
+
+@Composable
+private fun ShareConnections(vm: AppViewModel, busy: Boolean, act: (suspend () -> String) -> Unit) {
+    var on by remember { mutableStateOf(vm.graph.connections.enabled) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Общие подключения", style = MaterialTheme.typography.bodyLarge)
+            EmptyHint(
+                "Входы и ключи Steam, Spotify, MyAnimeList, HoYoLab и каталогов — одни на всех ваших устройствах. " +
+                    "Сервер видит только шифротекст, но пароль от Yearbook открывает и их: он должен быть надёжным.",
+            )
+        }
+        Switch(on, { on = it; act { vm.setShareConnections(it) } }, enabled = !busy)
     }
 }
 

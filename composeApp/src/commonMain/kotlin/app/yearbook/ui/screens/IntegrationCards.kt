@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import app.yearbook.BuiltInKeys
 import app.yearbook.Settings
+import app.yearbook.account.ConnectionSync
 import app.yearbook.ui.AppViewModel
 import app.yearbook.ui.EmptyHint
 import app.yearbook.ui.SectionCard
@@ -62,6 +63,16 @@ private fun CopyLine(vm: AppViewModel, value: String) {
         Text(value, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         TextButton(onClick = { vm.platform.copyToClipboard(value); copied = true }) { Text(if (copied) "Скопировано" else "Копировать") }
     }
+}
+
+/** Отключение в два нажатия: оно действует на все устройства аккаунта. */
+@Composable
+private fun DisconnectButton(vm: AppViewModel, service: String, run: (suspend () -> String) -> Unit, onDone: () -> Unit = {}) {
+    var confirm by remember { mutableStateOf(false) }
+    TextButton(onClick = {
+        if (!confirm) confirm = true
+        else { confirm = false; run { vm.disconnect(service).also { onDone() } } }
+    }) { Text(if (!confirm) "Отключить" else if (vm.graph.connections.active) "Точно отключить на всех устройствах?" else "Точно отключить?") }
 }
 
 @Composable
@@ -115,6 +126,7 @@ fun SteamCard(vm: AppViewModel) {
 
         Step(3, "Чтобы видеть текущую игру, откройте «Игровую информацию»")
         LinkButton(vm, "Настройки приватности Steam", "https://steamcommunity.com/my/edit/settings")
+        if (current != null || hasKey) DisconnectButton(vm, ConnectionSync.STEAM, run) { current = null; hasKey = false }
         Status(message)
     }
 }
@@ -153,7 +165,10 @@ fun OAuthCard(
                     "$title подключён. Данные подтянутся в течение пары минут."
                 }
             }
-            if (connected) OutlinedButton(onClick = onClick) { Text("Войти заново") } else Button(onClick = onClick) { Text("Войти в $title") }
+            if (connected) Row {
+                OutlinedButton(onClick = onClick) { Text("Войти заново") }
+                DisconnectButton(vm, title, run)
+            } else Button(onClick = onClick) { Text("Войти в $title") }
             if (!connected && hint != null) EmptyHint(hint)
             if (!connected) EmptyHint("Откроется браузер: войдите и разрешите доступ — окно можно будет закрыть.")
         } else {

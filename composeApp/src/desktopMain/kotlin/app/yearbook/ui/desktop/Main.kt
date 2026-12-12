@@ -207,7 +207,9 @@ fun main() {
         oauthRedirect = { "http://127.0.0.1:43123/callback/$it" },
     )
     scope.launch(Dispatchers.IO) { CrossProcessChangeWatcher(graph.sql, driver).run() }
-    val vm = AppViewModel(graph, DesktopPlatform(daemon, scope))
+    val platform = DesktopPlatform(daemon, scope)
+    graph.connections.onChanged = platform::reloadCollectors
+    val vm = AppViewModel(graph, platform)
 
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp))

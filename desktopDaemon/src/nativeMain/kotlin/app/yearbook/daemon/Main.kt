@@ -23,7 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.random.Random
+import app.yearbook.core.SecureRandom
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import kotlin.time.Duration.Companion.minutes
@@ -61,7 +61,7 @@ fun main(args: Array<String>) {
         oauthRedirect = { "http://127.0.0.1:${OAuthLoopback.PORT}/callback/$it" },
     )
     val daemon = Daemon(graph, host)
-    val token = Random.nextBytes(24).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    val token = SecureRandom.nextBytes(24).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     val port = runBlocking { daemon.start(token) }
     host.writeFile(lockPath, "${host.currentPid()} $port $token", private = true)
     host.deleteFile("${host.dataDir}/ui.quit")
@@ -87,6 +87,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
     val status get() = collectorHost?.status?.value.orEmpty()
 
     suspend fun start(token: String): Int {
+        graph.connections.onChanged = ::reloadCollectors
         startCollectors()
         if (isolatedDataDir() == null) {
             sync.startServer()

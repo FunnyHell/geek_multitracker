@@ -1,5 +1,6 @@
 package app.yearbook.sync
 
+import app.yearbook.core.SecureRandom
 import app.yearbook.core.Crypto
 import app.yearbook.core.toHex
 import app.yearbook.sql.SqlPort
@@ -26,7 +27,7 @@ data class RelayConfig(val url: String, val key: ByteArray) {
     fun toUri(): String = "yearbook://relay?u=${url}&k=${Base64.UrlSafe.encode(key).trimEnd('=')}"
 
     companion object {
-        fun generate(url: String, random: Random = Random.Default) = RelayConfig(url.trimEnd('/'), random.nextBytes(32))
+        fun generate(url: String, random: Random = SecureRandom) = RelayConfig(url.trimEnd('/'), random.nextBytes(32))
 
         fun parse(uri: String): RelayConfig? {
             if (!uri.startsWith("yearbook://relay?")) return null
@@ -54,7 +55,7 @@ class RelaySync(
     private val engine: SyncEngine,
     private val deviceId: String,
     private val config: RelayConfig,
-    private val random: Random = Random.Default,
+    private val random: Random = SecureRandom,
 ) {
     suspend fun syncOnce(api: RelayApi, batchSize: Int = SyncProtocol.BATCH_SIZE): RelayReport {
         var pushed = 0

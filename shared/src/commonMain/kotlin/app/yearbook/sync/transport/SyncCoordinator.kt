@@ -73,8 +73,15 @@ class SyncCoordinator(
         graph.relayConfig()?.let { cfg ->
             lines += runCatching {
                 val r = RelaySync(graph.sql, graph.engine, graph.identity.deviceId, cfg).syncOnce(RelayHttpApi(graph.http, cfg.url))
-                "Relay — синхронизировано: отправлено ${r.pushed}, получено ${r.applied.applied}"
-            }.getOrElse { "Ошибка: relay — ${it.message}" }
+                if (r.pushed == 0 && r.applied.applied == 0) "Всё синхронизировано, новых изменений нет"
+                else "Синхронизировано: отправлено ${r.pushed}, получено ${r.applied.applied}"
+            }.getOrElse { "Ошибка: сервер — ${it.message}" }
+            runCatching { graph.connections.sync() }
+                .onSuccess { r ->
+                    if (r.received.isNotEmpty()) lines += "Подключено с другого устройства: " + r.received.joinToString(", ")
+                    if (r.removed.isNotEmpty()) lines += "Отключено на другом устройстве: " + r.removed.joinToString(", ")
+                }
+                .onFailure { lines += "Ошибка: подключения — ${it.message}" }
         }
         graph.engine.compact()
         (if (lines.isEmpty()) "Ошибка: нет сопряжённых устройств — сначала сопрягите их по ссылке" else lines.joinToString("\n")).also { lastMessage = it }

@@ -43,7 +43,7 @@ class YearbookApplication : Application(), WorkConfiguration.Provider {
                 leasePriority = if (isTablet()) DeviceRegistry.PRIORITY_TABLET else DeviceRegistry.PRIORITY_PHONE,
             ),
             oauthRedirect = { "yearbook://oauth/$it" },
-        )
+        ).also { it.connections.onChanged = { CollectWorker.runNow(this) } }
     }
 
     val sync: SyncCoordinator by lazy { SyncCoordinator(graph, ::localIpv4) }

@@ -3,6 +3,7 @@ package app.yearbook.account
 import app.yearbook.Settings
 import app.yearbook.auth.CredentialVault
 import app.yearbook.core.Crypto
+import app.yearbook.core.SecureRandom
 import app.yearbook.net.Http
 import app.yearbook.net.get
 import app.yearbook.net.list
@@ -21,6 +22,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -30,7 +32,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
-import kotlin.random.Random
 
 data class ServerDevice(val deviceId: String, val name: String, val platform: String, val createdAt: Long, val lastSeenAt: Long, val replacedBy: String?)
 
@@ -45,7 +46,7 @@ class AccountService(
     private val settings: Settings,
     private val vault: CredentialVault,
     private val deviceId: () -> String,
-) {
+) : ConnectionStore {
     companion object {
         const val SERVER = "account.server"
         const val NICK = "account.nick"
@@ -75,7 +76,7 @@ class AccountService(
     }
 
     private fun wrap(enc: ByteArray, key: ByteArray): String {
-        val nonce = Random.nextBytes(12)
+        val nonce = SecureRandom.nextBytes(12)
         return Base64.encode(nonce + Crypto.seal(enc, nonce, key, "yearbook-space-key".encodeToByteArray()))
     }
 
@@ -123,7 +124,7 @@ class AccountService(
         val url = normalize(serverUrl)
         val keys = derive(nick, password)
         val existing = settings[Settings.RELAY_URI]?.let(RelayConfig::parse)
-        val relay = RelayConfig(url, existing?.key ?: Random.nextBytes(32))
+        val relay = RelayConfig(url, existing?.key ?: SecureRandom.nextBytes(32))
         val body = buildJsonObject {
             put("nick", nick.trim()); put("auth", Base64.encode(keys.auth)); put("keyBlob", wrap(keys.enc, relay.key))
         }
@@ -139,7 +140,7 @@ class AccountService(
         val token = r["token"].str ?: error("нет токена")
         val blob = r["keyBlob"].str
         val key = blob?.let { unwrap(keys.enc, it) ?: error("не удалось расшифровать ключ синхронизации") }
-        val relay = RelayConfig(url, key ?: Random.nextBytes(32))
+        val relay = RelayConfig(url, key ?: SecureRandom.nextBytes(32))
         save(url, nick.trim(), token, relay)
         // Аккаунт создан без ключа (старый клиент) — выкладываем свой.
         if (key == null) putJson("$url/v1/account/key", buildJsonObject { put("keyBlob", wrap(keys.enc, relay.key)) }.toString())
@@ -193,6 +194,27 @@ class AccountService(
     }
 
     fun serverKey(name: String): String? = settings[KEY_PREFIX + name]
+
+    override suspend fun loadVault(): RemoteVault? {
+        val url = server ?: return null
+        val token = token() ?: return null
+        val r = http.get("$url/v1/account/vault") { header("Authorization", "Bearer $token") }
+        if (r.status == HttpStatusCode.NotFound) return null // сервер ещё не обновился
+        val o = Json.parseToJsonElement(check(r))
+        return RemoteVault(o["version"].long ?: 0, o["blob"].str)
+    }
+
+    override suspend fun saveVault(expected: Long, blob: String): Boolean {
+        val url = server ?: error("не выполнен вход")
+        val r = http.put("$url/v1/account/vault") {
+            contentType(ContentType.Application.Json)
+            token()?.let { header("Authorization", "Bearer $it") }
+            setBody(buildJsonObject { put("expected", expected); put("blob", blob) }.toString())
+        }
+        if (r.status == HttpStatusCode.Conflict) return false
+        check(r)
+        return true
+    }
 
     /** Запрос к своему серверу от имени вошедшего пользователя (друзья, профиль). Ошибка — текст ответа сервера. */
     suspend fun authed(method: HttpMethod, path: String, body: String? = null): String {

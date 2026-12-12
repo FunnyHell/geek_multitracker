@@ -1,5 +1,6 @@
 package app.yearbook.sync
 
+import app.yearbook.core.SecureRandom
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
 
@@ -16,7 +17,7 @@ data class PairingOffer(val deviceId: String, val host: String, val port: Int, v
     companion object {
         const val SCHEME = "yearbook"
 
-        fun create(deviceId: String, host: String, port: Int, random: Random = Random.Default) =
+        fun create(deviceId: String, host: String, port: Int, random: Random = SecureRandom) =
             PairingOffer(deviceId, host, port, random.nextBytes(32))
 
         fun parse(uri: String): PairingOffer? {

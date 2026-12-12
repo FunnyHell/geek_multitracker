@@ -101,6 +101,18 @@ class SocialClientTest {
         cAcc.login(server, "e2e_a$tag", "password-a-$tag")
         assertEquals(listOf("e2e_b$tag"), c.friends().map { it.nick })
 
+        // Ключи сервисов через настоящий сервер.
+        val relay = app.yearbook.sync.RelayConfig(server, ByteArray(32) { 5 })
+        fun keys(acc: AccountService): Pair<MemoryVault, app.yearbook.account.ConnectionSync> {
+            val sql = JdbcSqlPort.withSchema(); val v = MemoryVault()
+            return v to app.yearbook.account.ConnectionSync(acc, { relay }, v, Settings(sql), sql, System::currentTimeMillis) { null }
+        }
+        val (v1, k1) = keys(aAcc); val (v2, k2) = keys(cAcc)
+        v1.save("tmdb.apiKey", "e2e-key".encodeToByteArray())
+        assertEquals(setOf("TMDB"), k1.sync().sent)
+        assertEquals(setOf("TMDB"), k2.sync().received)
+        assertEquals("e2e-key", v2.load("tmdb.apiKey")?.decodeToString())
+
         a.remove("e2e_b$tag")
         assertTrue(runCatching { a.profile("e2e_b$tag") }.isFailure, "после удаления профиль закрыт")
         b.unpublish()

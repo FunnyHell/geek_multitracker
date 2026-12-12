@@ -49,6 +49,24 @@ class SocialTest {
             .associate { it.jsonObject["nick"]!!.jsonPrimitive.content to it.jsonObject["status"]!!.jsonPrimitive.content }
 
     @Test
+    fun connectionsVaultIsPrivateAndVersioned() = withServer {
+        val alice = client.register("alice")
+        val bob = client.register("bob")
+        suspend fun read(t: String) = Json.parseToJsonElement(client.get("/v1/account/vault") { header("Authorization", "Bearer $t") }.bodyAsText()).jsonObject
+        suspend fun save(t: String, expected: Long, blob: String) =
+            client.put("/v1/account/vault") { header("Authorization", "Bearer $t"); setBody("""{"expected":$expected,"blob":"$blob"}""") }.status
+
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/account/vault").status)
+        assertEquals("0", read(alice)["version"]!!.jsonPrimitive.content)
+        assertEquals(HttpStatusCode.OK, save(alice, 0, "one"))
+        assertEquals(HttpStatusCode.Conflict, save(alice, 0, "stale"), "старую версию не записать")
+        assertEquals(HttpStatusCode.OK, save(alice, 1, "two"))
+        assertEquals("two", read(alice)["blob"]!!.jsonPrimitive.content)
+        assertEquals(null, read(bob)["blob"], "чужую запись не видно")
+        assertEquals(HttpStatusCode.PayloadTooLarge, save(alice, 2, "x".repeat(200_000)))
+    }
+
+    @Test
     fun requestAcceptAndProfileVisibility() = withServer {
         val alice = client.register("alice")
         val bob = client.register("Bob")

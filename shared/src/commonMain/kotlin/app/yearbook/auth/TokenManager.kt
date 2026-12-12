@@ -10,8 +10,10 @@ import app.yearbook.sync.ByteWriter
 import io.ktor.client.HttpClient
 import io.ktor.client.request.forms.submitForm
 import io.ktor.http.parameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Хранилище секретов ОС: DPAPI (Windows), файл 0600 в каталоге данных (Linux), Android Keystore.
@@ -29,8 +31,19 @@ class TokenManager(
     private val vault: CredentialVault,
     private val provider: OAuthProvider,
     private val nowMs: () -> Long,
+    /** Свериться с другими устройствами: вход общий, а refresh_token у Spotify одноразовый. */
+    private val syncLogins: (suspend () -> Unit)? = null,
 ) {
-    private val key = "oauth:${provider.name}"
+    companion object {
+        fun vaultKey(provider: String) = "oauth:$provider"
+
+        fun decode(bytes: ByteArray): Tokens {
+            val r = ByteReader(bytes)
+            return Tokens(r.string(), r.string().ifEmpty { null }, r.long64())
+        }
+    }
+
+    private val key = vaultKey(provider.name)
     private val mutex = Mutex()
 
     fun hasTokens(): Boolean = vault.load(key) != null
@@ -42,20 +55,48 @@ class TokenManager(
             "redirect_uri" to provider.redirectUri,
             "code_verifier" to pkce.verifier,
         )
+        shareLogins()
         store(tokens)
+        shareLogins()
         return tokens
     }
 
     /** Действующий access token; обновляет заранее (за минуту до истечения). */
     suspend fun accessToken(): String = mutex.withLock {
-        val t = read() ?: throw AuthRequiredException("${provider.name}: вход не выполнен")
+        var t = read() ?: throw AuthRequiredException("${provider.name}: вход не выполнен")
         if (!t.isExpired(nowMs())) return t.accessToken
+        // Вход мог уже обновить другое устройство — или сервис отключили.
+        shareLogins()
+        t = read() ?: throw AuthRequiredException("${provider.name}: вход не выполнен")
+        if (!t.isExpired(nowMs())) return t.accessToken
+        val fresh = try {
+            refresh(t)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Другое устройство обновило вход одновременно с нами: наш refresh_token уже недействителен, берём его.
+            shareLogins()
+            val newer = read()?.takeIf { it.refreshToken != t.refreshToken } ?: throw e
+            if (newer.isExpired(nowMs())) refresh(newer) else return newer.accessToken
+        }
+        store(fresh)
+        shareLogins()
+        fresh.accessToken
+    }
+
+    private suspend fun refresh(t: Tokens): Tokens {
         val refresh = t.refreshToken ?: throw AuthRequiredException("${provider.name}: сессия истекла")
         val fresh = request("grant_type" to "refresh_token", "refresh_token" to refresh)
         // Spotify может не вернуть новый refresh_token — оставляем прежний.
-        val merged = fresh.copy(refreshToken = fresh.refreshToken ?: refresh)
-        store(merged)
-        merged.accessToken
+        return fresh.copy(refreshToken = fresh.refreshToken ?: refresh)
+    }
+
+    /** Недоступный сервер не должен мешать работе с сервисом. */
+    private suspend fun shareLogins() {
+        val sync = syncLogins ?: return
+        withTimeoutOrNull(8_000) {
+            try { sync() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
     }
 
     fun logout() = vault.delete(key)
@@ -79,8 +120,5 @@ class TokenManager(
         vault.save(key, ByteWriter().apply { string(t.accessToken); string(t.refreshToken ?: ""); long64(t.expiresAtMs) }.toByteArray())
     }
 
-    private fun read(): Tokens? = vault.load(key)?.let { bytes ->
-        val r = ByteReader(bytes)
-        Tokens(r.string(), r.string().ifEmpty { null }, r.long64())
-    }
+    private fun read(): Tokens? = vault.load(key)?.let(::decode)
 }

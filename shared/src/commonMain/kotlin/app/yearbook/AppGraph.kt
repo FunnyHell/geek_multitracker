@@ -1,5 +1,6 @@
 package app.yearbook
 
+import app.yearbook.account.ConnectionSync
 import app.yearbook.core.Calendar
 
 import app.cash.sqldelight.db.SqlDriver
@@ -75,6 +76,8 @@ class Settings(private val sql: SqlPort) {
         const val IGDB_CLIENT_ID = "igdb.clientId"
         const val RELAY_URI = "relay.uri"
         const val DEVICE_NAME = "device.name"
+        /** Общие подключения к сервисам на всех устройствах аккаунта (по умолчанию включено). */
+        const val SYNC_CONNECTIONS = "sync.connections"
         const val COLLECT_PROCESSES = "collect.processes"
         const val COLLECT_SPOTIFY_WINDOW = "collect.spotifyWindow"
         /** YouTube/YouTube Music по заголовкам вкладок браузера (ПК) и медиасессиям (Android). */
@@ -145,7 +148,18 @@ class AppGraph(
     fun malProvider(): OAuthProvider? =
         (settings[Settings.MAL_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.malClientId ?: account.serverKey("mal"))?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
 
-    fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
+    fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs) { connections.sync() }
+
+    /** Общие для устройств аккаунта ключи и входы. */
+    val connections by lazy {
+        ConnectionSync(account, ::relayConfig, vault, settings, sql, clock::nowMs) { service ->
+            when (service) {
+                ConnectionSync.SPOTIFY -> spotifyProvider()?.clientId
+                ConnectionSync.MAL -> malProvider()?.clientId
+                else -> null
+            }
+        }
+    }
 
     /** Ключи внешних API: свой → встроенный → сервер. */
     val account by lazy { app.yearbook.account.AccountService(http, settings, vault) { identity.deviceId } }

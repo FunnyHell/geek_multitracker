@@ -28,6 +28,7 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Аниме и манга работают без входа в MAL: локальный список — аккаунт `Ids.malLocalAccount`, сведение после входа — `MalMerge`
   (`collector/mal/MalList.kt`). `graph.malList()` есть всегда, вход проверяет `graph.malConnected`.
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
+  Новый ключ или вход добавлять в `ConnectionSync.GROUPS`, чтобы он переносился на другие устройства; удалять — через `vm.disconnect`/`saveSecret(key, null)`.
 
 ## Сборка и проверки (Windows, PowerShell или Git Bash)
 

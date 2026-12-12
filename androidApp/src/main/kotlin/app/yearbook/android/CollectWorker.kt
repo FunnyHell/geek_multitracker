@@ -33,6 +33,7 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val app = applicationContext as YearbookApplication
         val graph = app.graph
+        runCatching { graph.connections.sync() } // ключи и входы с других устройств — до сбора
         val collectors = graph.cloudCollectors() + UsageStatsCollector(applicationContext, graph.ingest, graph.sql, graph.clock::nowMs)
         val host = CollectorHost(collectors, graph.leases, graph.clock::nowMs)
         for (c in collectors) {

@@ -1,5 +1,6 @@
 package app.yearbook.auth
 
+import app.yearbook.core.SecureRandom
 import app.yearbook.core.Hashing
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
@@ -40,7 +41,7 @@ data class Tokens(val accessToken: String, val refreshToken: String?, val expire
 object Pkce {
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 
-    fun generate(method: OAuthProvider.ChallengeMethod, random: Random = Random.Default): PkcePair {
+    fun generate(method: OAuthProvider.ChallengeMethod, random: Random = SecureRandom): PkcePair {
         // 128 символов — максимум RFC 7636; MAL с методом plain требует длину 43–128.
         val verifier = (1..128).map { ALPHABET[random.nextInt(ALPHABET.length)] }.joinToString("")
         val challenge = when (method) {

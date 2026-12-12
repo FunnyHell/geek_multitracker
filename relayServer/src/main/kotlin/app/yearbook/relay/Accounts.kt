@@ -53,6 +53,7 @@ class AccountStore(file: File) {
                    platform TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, replaced_by TEXT,
                    PRIMARY KEY (account_id, device_id))""",
             )
+            it.execute("CREATE TABLE IF NOT EXISTS account_vault (account_id INTEGER PRIMARY KEY, version INTEGER NOT NULL, blob TEXT NOT NULL)")
         }
     }
 
@@ -124,6 +125,23 @@ class AccountStore(file: File) {
     @Synchronized
     fun keyBlob(account: Long): String? =
         conn.prepareStatement("SELECT key_blob FROM account WHERE id = ?").use { it.setLong(1, account); it.executeQuery().use { r -> if (r.next()) r.getString(1) else null } }
+
+    /** Подключения к сервисам, зашифрованные на устройстве: версия и шифротекст. Хранится только последняя запись. */
+    @Synchronized
+    fun vault(account: Long): Pair<Long, String>? =
+        conn.prepareStatement("SELECT version, blob FROM account_vault WHERE account_id = ?").use {
+            it.setLong(1, account); it.executeQuery().use { r -> if (r.next()) r.getLong(1) to r.getString(2) else null }
+        }
+
+    /** Новая версия, либо null, если запись с тех пор изменило другое устройство. */
+    @Synchronized
+    fun saveVault(account: Long, expected: Long, blob: String): Long? {
+        if ((vault(account)?.first ?: 0L) != expected) return null
+        conn.prepareStatement(
+            "INSERT INTO account_vault(account_id, version, blob) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET version = excluded.version, blob = excluded.blob",
+        ).use { it.setLong(1, account); it.setLong(2, expected + 1); it.setString(3, blob); it.executeUpdate() }
+        return expected + 1
+    }
 
     /** Привязка устройства. [replaces] — устройство, которое оно заменяет (переустановка ОС): старое помечается. */
     @Synchronized
@@ -223,6 +241,20 @@ fun Route.accounts(store: AccountStore, allowRegistration: Boolean) {
         val blob = call.json()?.s("keyBlob") ?: return@put call.respond(HttpStatusCode.BadRequest)
         store.setKeyBlob(a, blob)
         call.respond(HttpStatusCode.NoContent)
+    }
+    get("/v1/account/vault") {
+        val a = call.account() ?: return@get
+        val v = store.vault(a)
+        call.ok(buildJsonObject { put("version", v?.first ?: 0L); v?.let { put("blob", it.second) } })
+    }
+    put("/v1/account/vault") {
+        val a = call.account() ?: return@put
+        val b = call.json() ?: return@put call.respond(HttpStatusCode.BadRequest)
+        val blob = b.s("blob") ?: return@put call.respond(HttpStatusCode.BadRequest)
+        val expected = b.s("expected")?.toLongOrNull() ?: return@put call.respond(HttpStatusCode.BadRequest)
+        if (blob.length > 128 * 1024) return@put call.respond(HttpStatusCode.PayloadTooLarge)
+        val version = store.saveVault(a, expected, blob) ?: return@put call.respond(HttpStatusCode.Conflict, "Запись уже изменилась")
+        call.ok(buildJsonObject { put("version", version) })
     }
     post("/v1/devices") {
         val a = call.account() ?: return@post

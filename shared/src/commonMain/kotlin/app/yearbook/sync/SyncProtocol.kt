@@ -1,5 +1,6 @@
 package app.yearbook.sync
 
+import app.yearbook.core.SecureRandom
 import app.yearbook.core.Crypto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -119,7 +120,7 @@ class SyncSession(
     private val engine: SyncEngine,
     private val selfDeviceId: String,
     private val selfName: String,
-    private val random: Random = Random.Default,
+    private val random: Random = SecureRandom,
 ) {
     /** Клиент знает, к кому идёт, и его секрет (или секрет сопряжения из QR). */
     suspend fun runClient(raw: FrameChannel, secret: ByteArray): SyncReport {
