@@ -1,0 +1,7 @@
+# Сборка образа из исходников (без GHCR): docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  yearbook:
+    image: yearbook-server:local
+    build:
+      context: ..
+      dockerfile: relayServer/Dockerfile

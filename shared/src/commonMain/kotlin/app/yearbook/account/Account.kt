@@ -170,7 +170,7 @@ class AccountService(
         val url = server ?: return
         val body = runCatching { check(http.get("$url/v1/keys") { token()?.let { header("Authorization", "Bearer $it") } }) }.getOrNull() ?: return
         val obj = Json.parseToJsonElement(body)
-        listOf("tmdb", "rawg").forEach { k -> settings[KEY_PREFIX + k] = (obj[k] as? JsonPrimitive)?.content }
+        listOf("tmdb", "rawg", "spotify", "mal").forEach { k -> settings[KEY_PREFIX + k] = (obj[k] as? JsonPrimitive)?.content }
     }
 
     fun serverKey(name: String): String? = settings[KEY_PREFIX + name]

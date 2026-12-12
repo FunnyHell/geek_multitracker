@@ -140,10 +140,10 @@ class AppGraph(
     fun funFacts(userJson: String?) = FunFactsEngine.load(userJson)
 
     fun spotifyProvider(): OAuthProvider? =
-        (settings[Settings.SPOTIFY_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.spotifyClientId)?.let { OAuthProvider.spotify(it, oauthRedirect("spotify")) }
+        (settings[Settings.SPOTIFY_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.spotifyClientId ?: account.serverKey("spotify"))?.let { OAuthProvider.spotify(it, oauthRedirect("spotify")) }
 
     fun malProvider(): OAuthProvider? =
-        (settings[Settings.MAL_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.malClientId)?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
+        (settings[Settings.MAL_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.malClientId ?: account.serverKey("mal"))?.let { OAuthProvider.mal(it, oauthRedirect("mal")) }
 
     fun tokens(provider: OAuthProvider) = TokenManager(http, vault, provider, clock::nowMs)
 

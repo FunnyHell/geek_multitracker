@@ -182,7 +182,13 @@ private suspend fun ApplicationCall.ok(o: JsonObject) = respondText(o.toString()
 private fun ApplicationCall.bearer() = request.headers["Authorization"]?.removePrefix("Bearer ")?.trim()
 
 /** API-ключи, которые сервер раздаёт вошедшим пользователям (переменные окружения). */
-private val API_KEYS = mapOf("tmdb" to System.getenv("TMDB_API_KEY"), "rawg" to System.getenv("RAWG_API_KEY")).filterValues { !it.isNullOrBlank() }
+/** Общие ключи для вошедших: ключи каталогов и публичные Client ID (OAuth с PKCE, секрета у них нет). */
+private val API_KEYS = mapOf(
+    "tmdb" to System.getenv("TMDB_API_KEY"),
+    "rawg" to System.getenv("RAWG_API_KEY"),
+    "spotify" to System.getenv("SPOTIFY_CLIENT_ID"),
+    "mal" to System.getenv("MAL_CLIENT_ID"),
+).filterValues { !it.isNullOrBlank() }
 
 fun Route.accounts(store: AccountStore, allowRegistration: Boolean) {
     suspend fun ApplicationCall.account(): Long? = bearer()?.let(store::accountOf) ?: run { respond(HttpStatusCode.Unauthorized); null }

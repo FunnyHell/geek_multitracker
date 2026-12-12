@@ -19,7 +19,37 @@ sealed interface StoryCard {
     data class Fact(val fact: FunFact, override val key: String = "fact-${fact.id}") : StoryCard
     data class Outro(val topGame: Ranked?, val topArtist: Ranked?, val topAnime: Ranked?, val topHabit: Ranked?, override val key: String = "outro") : StoryCard
 
+    /** Место среди друзей по общему времени: участники по убыванию, «Вы» среди них. */
+    data class FriendsRank(val place: Int, val board: List<Pair<String, Long>>, override val key: String = "friends-rank") : StoryCard
+    /** Самый близкий по вкусу друг и общее с ним. */
+    data class FriendsMatch(val nick: String, val match: Double, val common: List<String>, override val key: String = "friends-match") : StoryCard
+    /** Что объединяет компанию: позиция из топов у большинства и время каждого. */
+    data class FriendsShared(val name: String, val ref: String?, val byUser: Map<String, Long>, val total: Int, override val key: String = "friends-shared") : StoryCard
+
     enum class Domain { GAMES, TRACKS, ARTISTS, ALBUMS, PLAYLISTS, ANIME, MANGA, HABITS, MUSIC_GENRES }
+}
+
+/** Истории про друзей: «я» — ключ [me] в [profiles]. Пусто, если друзей с профилями нет. */
+fun friendStories(me: String, profiles: Map<String, app.yearbook.social.ProfilePeriod>): List<StoryCard> {
+    if (profiles.size < 2 || me !in profiles) return emptyList()
+    val cards = ArrayList<StoryCard>()
+    val board = profiles.map { (u, p) -> u to p.totalMs }.sortedByDescending { it.second }
+    cards += StoryCard.FriendsRank(board.indexOfFirst { it.first == me } + 1, board)
+    val mine = profiles.getValue(me)
+    profiles.filterKeys { it != me }
+        .mapNotNull { (u, p) -> app.yearbook.social.tasteMatch(mine, p).overall?.let { Triple(u, it, p) } }
+        .maxByOrNull { it.second }
+        ?.let { (u, m, p) ->
+            val common = (app.yearbook.social.commonItems(mine.games, p.games) + app.yearbook.social.commonItems(mine.artists, p.artists) +
+                app.yearbook.social.commonItems(mine.anime, p.anime)).sortedByDescending { minOf(it.mineMs, it.theirsMs) }.take(3).map { it.name }
+            cards += StoryCard.FriendsMatch(u, m, common)
+        }
+    listOf<(app.yearbook.social.ProfilePeriod) -> List<app.yearbook.social.ProfileItem>>({ it.games }, { it.artists }, { it.anime }, { it.watched })
+        .flatMap { app.yearbook.social.groupCommon(profiles, it) }
+        .filter { me in it.byUser }
+        .maxWithOrNull(compareBy<app.yearbook.social.GroupItem> { it.byUser.size }.thenBy { it.byUser.values.sum() })
+        ?.let { cards += StoryCard.FriendsShared(it.name, it.ref, it.byUser, profiles.size) }
+    return cards
 }
 
 object WrappedBuilder {

@@ -1,15 +1,15 @@
-# Сервер Yearbook на VPS.
-#   cp .env.example .env   # домен, ключи; chmod 600 .env
-#   docker compose up -d --build
-# Данные — в томе yearbook-data (две SQLite-базы), сертификаты — в caddy-data.
-# Без домена (локальная проверка): docker compose up -d --build yearbook → http://localhost:8090
+# Сервер Yearbook. Первичная настройка: setup.sh (Linux) или setup.bat (Windows) —
+# спросят домен и общие ключи, запишут .env, поднимут контейнеры и включат автообновление.
+# Вручную: cp .env.example .env && docker compose up -d
+#
+# Образ собирает GitHub Actions и публикует в ghcr.io на каждый push в main, где менялся сервер.
+# update.sh / update.bat раз в 10 минут делают «pull + up -d»: новая версия подтягивается и перезапускается сама.
+# Собрать из исходников вместо готового образа: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+name: yearbook
 
 services:
   yearbook:
-    build:
-      context: ..
-      dockerfile: relayServer/Dockerfile
-    image: yearbook-server
+    image: ${YEARBOOK_IMAGE:-ghcr.io/funnyhell/yearbook-server:latest}
     restart: unless-stopped
     env_file:
       - path: .env
@@ -19,12 +19,14 @@ services:
       RELAY_DATA: /data
     volumes:
       - yearbook-data:/data
-    # Наружу порт не открыт: снаружи только Caddy с TLS. Для проверки без Caddy — localhost.
+    # С доменом наружу смотрит только Caddy (TLS), порт сервера — на 127.0.0.1.
+    # Без домена setup ставит YEARBOOK_BIND=0.0.0.0: сервер доступен по http://<IP>:8090.
     ports:
-      - "127.0.0.1:8090:8090"
+      - "${YEARBOOK_BIND:-127.0.0.1}:8090:8090"
 
   caddy:
     image: caddy:2
+    profiles: [tls]
     restart: unless-stopped
     depends_on:
       - yearbook
