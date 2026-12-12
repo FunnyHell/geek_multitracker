@@ -130,7 +130,8 @@ jobs:
         with: { name: 'yearbook-${{ matrix.platform }}', path: dist/* }
 
   server:
-    # Тесты сервера и Docker-образ. Образ публикуется в ghcr.io только на тег vX.Y.Z.
+    # Тесты сервера и Docker-образ. Образ публикуется в ghcr.io: на тег vX.Y.Z — с версией,
+    # на push в main — как :latest, если менялся сервер. Серверы друзей подтягивают :latest сами (deploy/update.sh).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -138,6 +139,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
@@ -145,16 +147,33 @@ jobs:
         run: ./gradlew :relayServer:test --console=plain
       - name: Образ
         run: docker build -f relayServer/Dockerfile -t yearbook-server .
+      - name: Публиковать ли
+        id: publish
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            # Только если менялся сервер: иначе каждый push перезапускал бы серверы друзей впустую.
+            if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE" 2>/dev/null; then
+              echo "go=true" >> "$GITHUB_OUTPUT"
+            elif git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(relayServer/|gradle/libs.versions.toml|gradle/wrapper/)'; then
+              echo "go=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       - name: Публикация в GHCR
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.publish.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/yearbook-server
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag yearbook-server "$IMAGE:${GITHUB_REF_NAME#v}"
           docker tag yearbook-server "$IMAGE:latest"
+          docker tag yearbook-server "$IMAGE:sha-${GITHUB_SHA::7}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then docker tag yearbook-server "$IMAGE:${GITHUB_REF_NAME#v}"; fi
           docker push --all-tags "$IMAGE"
+          echo "Опубликовано: $IMAGE:latest (sha-${GITHUB_SHA::7})" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

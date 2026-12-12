@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -180,6 +182,12 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
             }
         }
         SectionCard(if (mine.isEmpty()) "Друзья" else "Друзья · ${mine.size}") {
+            if (mine.count { it.profileUpdatedAt != null } >= 2) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Сравнить всех сразу: рейтинг, лидеры, совместимость и общее", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = { vm.nav.open(Entity.Compare()) }) { Text("Сравнить компанию") }
+                }
+            }
             if (mine.isEmpty()) EmptyHint("Пока никого. Отправьте заявку по нику — когда друг её примет, здесь появится сравнение статистики.")
             mine.forEach { f -> FriendRow(vm, f, busy) { act { social.remove(f.nick); "${f.nick} удалён из друзей" } } }
         }
@@ -278,9 +286,12 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
         ).filter { it.third.isNotEmpty() }
         SectionCard("Общее") {
             if (common.isEmpty()) EmptyHint(if (mp == null) "Считаем вашу статистику…" else "Пересечений в топах за этот период нет.")
-            common.forEach { (title, cat, items) -> CommonBlock(title, CategoryColors.of(cat), nick, items) }
+            common.forEach { (title, cat, items) ->
+                val linkable = !title.startsWith("Жанры")
+                CommonBlock(title, CategoryColors.of(cat), nick, items, if (linkable) { c -> vm.openShared(c.name, c.ref) } else null)
+            }
         }
-        if (mp != null) Suggestions(nick, mp, tp)
+        if (mp != null) Suggestions(nick, mp, tp, vm::openShared)
         if (tp.hours.any { it > 0 }) Rhythm(nick, mp, tp)
         if (key == SharedProfile.YEAR && tp.months.size > 1) Months(nick, mp, tp)
         val tops = listOf(
@@ -291,18 +302,23 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
         tops.chunked(if (wide) 2 else 1).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { (title, cat, items) ->
-                    SectionCard("$title · $nick", Modifier.weight(1f)) { RankList(items.take(10).ranked(), CategoryColors.of(cat)) }
+                    SectionCard("$title · $nick", Modifier.weight(1f)) {
+                        val top = items.take(10)
+                        RankList(top.ranked(), CategoryColors.of(cat), onOpen = { r -> top.getOrNull(r.id.toInt())?.let(vm::openShared) })
+                    }
                 }
                 if (row.size == 1 && wide) Box(Modifier.weight(1f))
             }
         }
         if (key == SharedProfile.YEAR && t.allTimeGames.isNotEmpty()) SectionCard("Игры $nick за всё время") {
-            RankList(t.allTimeGames.take(10).ranked(), CategoryColors.of(ActivityCategory.GAMES))
+            val top = t.allTimeGames.take(10)
+            RankList(top.ranked(), CategoryColors.of(ActivityCategory.GAMES), onOpen = { r -> top.getOrNull(r.id.toInt())?.let(vm::openShared) })
         }
     }
 }
 
-private fun List<ProfileItem>.ranked() = map { Ranked(it.name, it.name, it.image, it.ms, it.count) }
+/** id строки — индекс в списке: по нему клик находит исходную позицию со ссылкой. */
+private fun List<ProfileItem>.ranked() = mapIndexed { i, it -> Ranked(i.toString(), it.name, it.image, it.ms, it.count) }
 
 @Composable
 private fun Totals(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod) {
@@ -356,10 +372,13 @@ private fun Categories(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod
 }
 
 @Composable
-private fun CommonBlock(title: String, color: Color, nick: String, items: List<CommonItem>) {
+private fun CommonBlock(title: String, color: Color, nick: String, items: List<CommonItem>, onOpen: ((CommonItem) -> Unit)?) {
     Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
     items.take(8).forEach { c ->
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            (if (onOpen != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onOpen(c) } else Modifier).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Box(Modifier.size(8.dp).background(color, CircleShape))
             Text(c.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("вы ${Fmt.hours(c.mineMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -460,7 +479,7 @@ private fun Duels(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod, modi
 
 /** Топы друга, которых нет в ваших: что можно попробовать. */
 @Composable
-private fun Suggestions(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod) {
+private fun Suggestions(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod, onOpen: (ProfileItem) -> Unit) {
     val blocks = listOf(
         Triple("Игры", ActivityCategory.GAMES, suggestions(mine.games, theirs.games)),
         Triple("Артисты", ActivityCategory.MUSIC, suggestions(mine.artists, theirs.artists)),
@@ -476,7 +495,7 @@ private fun Suggestions(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod
                 Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, color = CategoryColors.of(cat))
                     items.forEach { i ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { onOpen(i) }.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(i.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(Fmt.hoursShort(i.ms), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -487,19 +506,45 @@ private fun Suggestions(nick: String, mine: ProfilePeriod, theirs: ProfilePeriod
     }
 }
 
-/** Парные столбики: вы и друг в одних осях (каждый нормирован на свой максимум — важна форма, а не объём). */
+/**
+ * Парные столбики: вы и друг в одних осях (каждый нормирован на свой максимум — важна форма, а не объём).
+ * Наведение мышью или касание выделяет столбик и показывает значения обоих.
+ */
 @Composable
-private fun PairedBars(labels: List<String>, mine: List<Long>?, theirs: List<Long>, barHeight: Int = 90, normalizeEach: Boolean = true) {
+private fun PairedBars(
+    labels: List<String>, mine: List<Long>?, theirs: List<Long>, nick: String,
+    barHeight: Int = 90, normalizeEach: Boolean = true, title: (Int) -> String = { labels[it] },
+) {
+    var sel by remember(labels) { mutableStateOf<Int?>(null) }
     val mMax = (mine?.maxOrNull() ?: 0L).coerceAtLeast(1)
     val tMax = theirs.maxOrNull()?.coerceAtLeast(1) ?: 1
     val common = maxOf(mMax, tMax)
-    Row(Modifier.fillMaxWidth().height(barHeight.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+    val n = labels.size
+    Text(
+        sel?.let { i -> "${title(i)}: вы — ${Fmt.hours(mine?.getOrNull(i) ?: 0)}, $nick — ${Fmt.hours(theirs.getOrNull(i) ?: 0)}" }
+            ?: "Наведите или коснитесь столбика, чтобы увидеть часы",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (sel != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        Modifier.fillMaxWidth().height(barHeight.dp).pointerInput(n) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent()
+                    val x = e.changes.firstOrNull()?.position?.x ?: continue
+                    sel = if (e.type == PointerEventType.Exit) null else (x / size.width * n).toInt().coerceIn(0, n - 1)
+                }
+            }
+        },
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom,
+    ) {
         labels.indices.forEach { i ->
+            val alpha = if (sel == null || sel == i) 1f else 0.35f
             Row(Modifier.weight(1f).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(1.dp), verticalAlignment = Alignment.Bottom) {
                 val m = (mine?.getOrNull(i) ?: 0L).toFloat() / (if (normalizeEach) mMax else common)
                 val t = (theirs.getOrNull(i) ?: 0L).toFloat() / (if (normalizeEach) tMax else common)
-                Box(Modifier.weight(1f).fillMaxHeight(m.coerceIn(0.01f, 1f)).background(Me, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
-                Box(Modifier.weight(1f).fillMaxHeight(t.coerceIn(0.01f, 1f)).background(Them, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
+                Box(Modifier.weight(1f).fillMaxHeight(m.coerceIn(0.01f, 1f)).background(Me.copy(alpha = alpha), RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
+                Box(Modifier.weight(1f).fillMaxHeight(t.coerceIn(0.01f, 1f)).background(Them.copy(alpha = alpha), RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
             }
         }
     }
@@ -531,10 +576,11 @@ private fun Rhythm(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod) {
                 } else "."),
             style = MaterialTheme.typography.bodyMedium,
         )
-        PairedBars((0 until 24).map { if (it % 3 == 0) "$it" else "" }, mh, theirs.hours)
+        PairedBars((0 until 24).map { if (it % 3 == 0) "$it" else "" }, mh, theirs.hours, nick, title = { "$it:00–${it + 1}:00" })
         if (theirs.weekdays.size == 7) {
             Text("По дням недели", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-            PairedBars(listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс"), mine?.weekdays?.takeIf { it.size == 7 }, theirs.weekdays, barHeight = 70)
+            val days = listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+            PairedBars(days.map { it.take(2) }, mine?.weekdays?.takeIf { it.size == 7 }, theirs.weekdays, nick, barHeight = 70, title = { days[it].replaceFirstChar { c -> c.uppercase() } })
         }
         Legend(nick)
         EmptyHint("Каждый столбик — доля от своего максимума: сравнивается распорядок, а не количество часов.")
@@ -548,8 +594,8 @@ private fun Months(nick: String, mine: ProfilePeriod?, theirs: ProfilePeriod) {
     SectionCard("По месяцам") {
         PairedBars(
             keys.map { Fmt.monthKey(it).take(3).lowercase() },
-            mine?.let { m -> keys.map { m.months[it] ?: 0 } }, keys.map { theirs.months[it] ?: 0 },
-            barHeight = 120, normalizeEach = false,
+            mine?.let { m -> keys.map { m.months[it] ?: 0 } }, keys.map { theirs.months[it] ?: 0 }, nick,
+            barHeight = 120, normalizeEach = false, title = { Fmt.monthKey(keys[it]) },
         )
         Legend(nick)
         val best = keys.maxByOrNull { theirs.months[it] ?: 0 }

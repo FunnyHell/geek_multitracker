@@ -109,3 +109,32 @@ class SocialCompareTest {
         assertEquals(23L, back.periods.getValue("year").hours[23])
     }
 }
+
+class SocialGroupTest {
+    private fun p(total: Long, games: List<ProfileItem>) = ProfilePeriod(
+        "x", total, 1, emptyMap(), games, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), 0, 0, 0,
+    )
+
+    @Test
+    fun groupMatrixAndFriendStories() {
+        val dl = ProfileItem("Deadlock", 10, ref = "steam:1422450")
+        val profiles = linkedMapOf(
+            "Вы" to p(100, listOf(dl, ProfileItem("Hades", 5))),
+            "kira" to p(300, listOf(ProfileItem("deadlock", 20), ProfileItem("Hades", 1))),
+            "max" to p(50, listOf(ProfileItem("Deadlock", 7), ProfileItem("Dota 2", 9))),
+        )
+        val g = groupCommon(profiles) { it.games }
+        assertEquals("Deadlock", g.first().name)
+        assertEquals(3, g.first().byUser.size)
+        assertEquals("steam:1422450", g.first().ref, "ссылка берётся у того, у кого она есть")
+        assertEquals(listOf("Deadlock", "Hades"), g.map { it.name })
+        assertEquals(3, matchMatrix(profiles).size)
+
+        val cards = app.yearbook.analytics.friendStories("Вы", profiles)
+        val rank = cards.filterIsInstance<app.yearbook.analytics.StoryCard.FriendsRank>().single()
+        assertEquals(2, rank.place)
+        assertEquals("kira", cards.filterIsInstance<app.yearbook.analytics.StoryCard.FriendsMatch>().single().nick)
+        assertEquals("Deadlock", cards.filterIsInstance<app.yearbook.analytics.StoryCard.FriendsShared>().single().name)
+        assertTrue(app.yearbook.analytics.friendStories("Вы", mapOf("Вы" to profiles.getValue("Вы"))).isEmpty())
+    }
+}

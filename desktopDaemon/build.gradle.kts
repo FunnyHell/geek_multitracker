@@ -39,6 +39,60 @@ val buildSqliteMingwX64 by tasks.registering {
     }
 }
 
+// Ресурсы exe для Windows: значок и описание. По FileDescription «Диспетчер задач → Автозагрузка» подписывает
+// программу «Yearbook», а не «yearbook-daemon.exe», и показывает значок.
+val resOut = layout.buildDirectory.file("winres/yearbook-daemon.res.o")
+val daemonVersion = providers.gradleProperty("yearbook.versionName").orElse("1.0.0").map { it.substringBefore('-') }
+val compileWinResources by tasks.registering {
+    description = "Собирает значок и VERSIONINFO демона (windres из тулчейна Kotlin/Native)"
+    dependsOn("downloadKotlinNativeDistribution")
+    val icon = rootProject.file("composeApp/icons/yearbook.ico")
+    inputs.file(icon)
+    inputs.property("version", daemonVersion)
+    outputs.file(resOut)
+    val deps = konanDeps
+    val out = resOut.get().asFile
+    val version = daemonVersion
+    val exec = project.serviceOf<org.gradle.process.ExecOperations>()
+    doLast {
+        val sysroot = deps.listFiles()?.filter { it.isDirectory && it.name.startsWith("msys2-mingw-w64-x86_64") }?.maxByOrNull { it.name }
+            ?: error("Не найден msys2-mingw-w64 в $deps")
+        val v = (version.get().split('.').mapNotNull { it.toIntOrNull() } + listOf(0, 0, 0, 0)).take(4).joinToString(",")
+        val vs = version.get()
+        out.parentFile.mkdirs()
+        val rc = File(out.parentFile, "yearbook-daemon.rc")
+        rc.writeText(
+            """
+            1 ICON "${icon.absolutePath.replace("\\", "/")}"
+            1 VERSIONINFO
+            FILEVERSION $v
+            PRODUCTVERSION $v
+            FILETYPE 1
+            BEGIN
+              BLOCK "StringFileInfo"
+              BEGIN
+                BLOCK "040904B0"
+                BEGIN
+                  VALUE "CompanyName", "Yearbook"
+                  VALUE "FileDescription", "Yearbook"
+                  VALUE "ProductName", "Yearbook"
+                  VALUE "FileVersion", "$vs"
+                  VALUE "ProductVersion", "$vs"
+                  VALUE "OriginalFilename", "yearbook-daemon.exe"
+                END
+              END
+              BLOCK "VarFileInfo"
+              BEGIN
+                VALUE "Translation", 0x409, 1200
+              END
+            END
+            """.trimIndent(),
+        )
+        val exe = if (System.getProperty("os.name").startsWith("Windows")) ".exe" else ""
+        exec.exec { commandLine(File(sysroot, "bin/windres$exe").absolutePath, "-O", "coff", "-i", rc.absolutePath, "-o", out.absolutePath) }
+    }
+}
+
 kotlin {
     val setupDaemon: KotlinNativeTarget.(String) -> Unit = { interop ->
         compilations.getByName("main").cinterops.create(interop) {
@@ -56,7 +110,7 @@ kotlin {
             includeDirs(sqliteSrc)
             extraOpts("-libraryPath", sqliteOut.get().asFile.absolutePath)
         }
-        binaries.all { linkerOpts("-Wl,--subsystem,windows", "-lpsapi", "-lcrypt32", "-lshell32", "-ladvapi32", "-luser32", "-lgdi32") }
+        binaries.all { linkerOpts("-Wl,--subsystem,windows", resOut.get().asFile.absolutePath, "-lpsapi", "-lcrypt32", "-lshell32", "-ladvapi32", "-luser32", "-lgdi32") }
     }
     linuxX64 {
         setupDaemon("dbus")
@@ -82,3 +136,4 @@ kotlin {
 }
 
 tasks.matching { it.name == "cinteropSqlite3MingwX64" }.configureEach { dependsOn(buildSqliteMingwX64) }
+tasks.matching { it.name.startsWith("link") && it.name.endsWith("MingwX64") }.configureEach { dependsOn(compileWinResources) }

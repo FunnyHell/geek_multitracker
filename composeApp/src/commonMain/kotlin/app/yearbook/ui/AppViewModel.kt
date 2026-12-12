@@ -683,14 +683,64 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         val d = Calendar.localDate(now, off)
         val year = PeriodChoice.Year(d.year, off)
         val month = PeriodChoice.Month(d.year, d.month, off)
+        val refs = app.yearbook.social.ProfileRefs(graph.sql)
         app.yearbook.social.SharedProfile(
             nick = graph.account.nick.orEmpty(), updatedAt = now,
             periods = mapOf(
-                app.yearbook.social.SharedProfile.YEAR to app.yearbook.social.ProfilePeriod.from(year.label(), compute(year).stats),
-                app.yearbook.social.SharedProfile.MONTH to app.yearbook.social.ProfilePeriod.from(month.label(), compute(month).stats),
+                app.yearbook.social.SharedProfile.YEAR to app.yearbook.social.ProfilePeriod.from(year.label(), compute(year).stats, refs),
+                app.yearbook.social.SharedProfile.MONTH to app.yearbook.social.ProfilePeriod.from(month.label(), compute(month).stats, refs),
             ),
-            allTimeGames = loadAllTimeGames().take(30).map { app.yearbook.social.ProfileItem(it.name, it.valueMs, it.count, it.imageUrl) },
+            allTimeGames = loadAllTimeGames().take(30).map {
+                app.yearbook.social.ProfileItem(it.name, it.valueMs, it.count, it.imageUrl, refs.ref(app.yearbook.social.RefKind.GAME, it.id))
+            },
         )
+    }
+
+    /** Профили всех друзей, которые делятся статистикой (для сравнения нескольких и для Итогов). */
+    suspend fun friendProfiles(): Map<String, app.yearbook.social.SharedProfile> = withContext(Dispatchers.Default) {
+        if (!graph.social.available) return@withContext emptyMap()
+        val friends = runCatching { graph.social.friends() }.getOrDefault(emptyList())
+            .filter { it.status == app.yearbook.social.FriendStatus.FRIEND && it.profileUpdatedAt != null }
+        friends.mapNotNull { f -> runCatching { graph.social.profile(f.nick) }.getOrNull()?.let { f.nick to it } }.toMap()
+    }
+
+    /**
+     * Истории про друзей для Итогов. Друзья публикуют только текущие год и месяц, поэтому для прошлых периодов — пусто.
+     */
+    suspend fun friendStoryCards(choice: PeriodChoice): List<app.yearbook.analytics.StoryCard> = withContext(Dispatchers.Default) {
+        val now = graph.clock.nowMs()
+        val d = Calendar.localDate(now, graph.clock.utcOffsetMinutes(now))
+        val key = when (choice) {
+            is PeriodChoice.Year -> if (choice.year == d.year) app.yearbook.social.SharedProfile.YEAR else null
+            is PeriodChoice.Month -> if (choice.year == d.year && choice.month == d.month) app.yearbook.social.SharedProfile.MONTH else null
+        } ?: return@withContext emptyList()
+        val friends = friendProfiles().mapNotNull { (n, p) -> p.periods[key]?.let { n to it } }.toMap()
+        if (friends.isEmpty()) return@withContext emptyList()
+        val mine = myProfile().periods[key] ?: return@withContext emptyList()
+        app.yearbook.analytics.friendStories("Вы", linkedMapOf("Вы" to mine) + friends)
+    }
+
+    /** Открыть позицию из чужого (или своего) профиля: по глобальной ссылке, а без неё — поиск по названию. */
+    fun openShared(item: app.yearbook.social.ProfileItem) {
+        viewModelScope.launch { nav.open(withContext(Dispatchers.Default) { resolveShared(item.name, item.ref) }) }
+    }
+
+    fun openShared(name: String, ref: String?) = openShared(app.yearbook.social.ProfileItem(name, 0, ref = ref))
+
+    private fun resolveShared(name: String, ref: String?): Entity {
+        val p = ref?.split(':').orEmpty()
+        val sql = graph.sql
+        fun one(q: String, a: Any) = runCatching { sql.queryOne(q, listOf(a)) { it.string(0) } }.getOrNull()
+        return when (p.getOrNull(0)) {
+            "steam" -> p.getOrNull(1)?.toLongOrNull()?.let { one("SELECT id FROM game WHERE steam_app_id = ? AND merged_into_id IS NULL AND is_hidden = 0", it) }?.let { Entity.Game(it) }
+            "game" -> p.getOrNull(1)?.let { id -> one("SELECT id FROM game WHERE id = ?", id) }?.let { Entity.Game(it) }
+            "spotify" -> p.getOrNull(1)?.let { one("SELECT id FROM artist WHERE spotify_id = ?", it) }?.let { Entity.Artist(it) }
+            "mal" -> p.getOrNull(2)?.toLongOrNull()?.let { id ->
+                MediaKind.entries.firstOrNull { it.name == p[1] }?.let { Entity.Mal(it, id) }
+            }
+            "tmdb" -> p.getOrNull(2)?.toLongOrNull()?.let { Entity.Movie(it, p[1].equals("TV", ignoreCase = true)) }
+            else -> null
+        } ?: Entity.Search(name)
     }
 
     suspend fun publishProfile(): String {

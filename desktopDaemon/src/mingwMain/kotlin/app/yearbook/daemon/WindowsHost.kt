@@ -131,7 +131,8 @@ class WindowsHost : NativeHost {
 
     override fun launchUi() {
         val pid = readFile("$dataDir\\ui.pid")?.trim()?.toLongOrNull()
-        if (pid != null && isProcessAlive(pid)) return
+        // Окно уже открыто (свёрнуто или под другими окнами) — развернуть и вывести вперёд.
+        if (pid != null && isProcessAlive(pid)) { focusUi(pid, exeDir.substringBeforeLast("\\app\\resources")); return }
         // Демон едет в <дистрибутив>\app\resources, лаунчер jpackage лежит в корне дистрибутива.
         listOf("$exeDir\\..\\..\\yearbook-ui.exe", "$exeDir\\yearbook-ui.exe","$exeDir\\..\\yearbook-ui\\yearbook-ui.exe")
             .firstOrNull { Files.exists(it) }
@@ -439,6 +440,42 @@ class WinProcessProbe : ProcessProbe {
         libraryAt = now
         return map
     }
+}
+
+/** Окна верхнего уровня с PID (включая свёрнутые). */
+private fun enumAllWindows(hwnd: HWND?, lParam: LPARAM): BOOL {
+    if (hwnd == null || IsWindowVisible(hwnd) == 0 || GetWindowTextLengthW(hwnd) <= 0) return TRUE
+    val list = lParam.toCPointer<CPointed>()!!.asStableRef<ArrayList<Pair<HWND, Long>>>().get()
+    memScoped {
+        val pid = alloc<DWORDVar>()
+        GetWindowThreadProcessId(hwnd, pid.ptr)
+        list += hwnd to pid.value.toLong()
+    }
+    return TRUE
+}
+
+/**
+ * Вывести окно UI вперёд. PID из ui.pid — процесс JVM; окно может принадлежать ему или лаунчеру jpackage,
+ * поэтому подходит любое окно процесса `yearbook-ui.exe` из того же дистрибутива, что и демон.
+ */
+private fun focusUi(uiPid: Long, distRoot: String) {
+    val windows = ArrayList<Pair<HWND, Long>>()
+    val ref = StableRef.create(windows)
+    EnumWindows(staticCFunction(::enumAllWindows), ref.asCPointer().rawValue.toLong())
+    ref.dispose()
+    fun image(pid: Long): String? = memScoped {
+        val h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION.convert(), 0, pid.convert()) ?: return@memScoped null
+        val buf = allocArray<UShortVar>(1024)
+        val size = alloc<DWORDVar>().apply { value = 1024u }
+        val ok = QueryFullProcessImageNameW(h, 0u, buf, size.ptr) != 0
+        CloseHandle(h)
+        if (ok) buf.toKString() else null
+    }
+    val target = windows.firstOrNull { it.second == uiPid }
+        ?: windows.firstOrNull { (_, pid) -> image(pid)?.let { it.startsWith(distRoot, ignoreCase = true) && it.endsWith("\\yearbook-ui.exe", ignoreCase = true) } == true }
+        ?: return
+    if (platform.windows.IsIconic(target.first) != 0) platform.windows.ShowWindow(target.first, platform.windows.SW_RESTORE)
+    SetForegroundWindow(target.first)
 }
 
 private fun enumWindow(hwnd: HWND?, lParam: LPARAM): BOOL {

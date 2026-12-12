@@ -16,7 +16,7 @@
 | `GET /v1/friends`, `POST /v1/friends {nick}` | друзья и заявки (`friend`, `incoming`, `outgoing`); встречные заявки сразу делают друзьями |
 | `POST /v1/friends/{nick}/accept`, `DELETE /v1/friends/{nick}` | принять заявку; удалить друга, отклонить или отозвать заявку |
 | `PUT/DELETE /v1/profile`, `GET /v1/friends/{nick}/profile` | свой профиль для друзей (JSON до 512 КБ); чужой — только другу |
-| `GET /v1/keys` | ключи TMDB/RAWG для вошедших — тогда в приложение их можно не вшивать |
+| `GET /v1/keys` | общие ключи для вошедших: TMDB, RAWG, Client ID Spotify и MAL — в приложение их можно не вшивать |
 | `GET /health` | проверка |
 
 Как устроен вход: клиент растягивает пароль (PBKDF2-SHA256, 100 000 итераций, соль — ник) и выводит два ключа.
@@ -28,24 +28,40 @@
 
 ## Запуск в Docker (рекомендуется)
 
-Нужен VPS с 512 МБ памяти, Docker с compose и домен, A-запись которого смотрит на сервер.
+Нужен VPS с 512 МБ памяти (Linux) или ПК с Docker Desktop (Windows). Для TLS — домен, A-запись которого смотрит на сервер.
 
 ```bash
-git clone <репозиторий> && cd geek_multitracker/deploy
-cp .env.example .env && chmod 600 .env   # домен, регистрация, ключи TMDB/RAWG
-docker compose up -d --build
+git clone https://github.com/FunnyHell/geek_multitracker && cd geek_multitracker/deploy
+./setup.sh          # Linux (под root — с systemd-таймером автообновления)
+setup.bat           # Windows: двойной щелчок
 ```
 
-Поднимутся два контейнера: `yearbook` (сам сервер, не от root, данные в томе `yearbook-data`) и `caddy`
-(TLS от Let's Encrypt на 80/443). Порт 8090 открыт только на `127.0.0.1`. В приложении адрес сервера — `https://<домен>`.
+Скрипт настройки:
+1. Спрашивает домен, режим регистрации и **общие ключи**: TMDB, RAWG, Client ID Spotify и MyAnimeList.
+   Сервер раздаёт их всем вошедшим, так что ни друзьям, ни сборке их вшивать не нужно. Личные ключи (Steam Web API,
+   токены входа в Spotify/MAL) у каждого свои и на сервер не попадают.
+2. Пишет `.env` (только владельцу) и поднимает контейнеры: `yearbook` и, если есть домен, `caddy` (TLS от Let's Encrypt).
+   Без домена сервер открыт по `http://<IP>:8090`.
+3. Включает автообновление раз в 10 минут: systemd-таймер `yearbook-update.timer` (или cron) на Linux,
+   задание «Yearbook server update» в планировщике на Windows. Оба запускают `update.sh` / `update.bat`:
+   `docker compose pull` + `up -d` — контейнер перезапускается, только если вышла новая версия.
 
-- Обновить: `git pull && docker compose up -d --build`.
-- Логи: `docker compose logs -f yearbook`.
-- Без домена, для проверки: `docker compose up -d --build yearbook`, потом `curl http://localhost:8090/health`.
-- Готовый образ: на каждый тег `vX.Y.Z` CI публикует `ghcr.io/funnyhell/yearbook-server:<версия>` и `:latest`.
-  Чтобы не собирать на сервере, замените в compose `build:` на `image: ghcr.io/funnyhell/yearbook-server:latest`.
-- Резервная копия: `docker run --rm -v deploy_yearbook-data:/data -v $PWD:/out alpine tar czf /out/yearbook-data.tgz -C /data .`
-  (имя тома — `<папка>_yearbook-data`, см. `docker volume ls`).
+Повторный запуск скрипта безопасен: текущие значения подставляются по умолчанию.
+
+### Откуда берутся новые версии
+
+GitHub Actions (`.github/workflows/build.yml`, задача `server`) на каждый push в `main`, где менялся сервер, прогоняет
+тесты, собирает образ и публикует `ghcr.io/funnyhell/yearbook-server:latest` (и `:sha-<коммит>`; на теги `vX.Y.Z` — ещё
+`:<версия>`). Серверы друзей подтягивают `:latest` сами в течение 10 минут. Данные лежат в томе `yearbook-data`
+и переживают обновления.
+
+Пакет в GHCR после первой публикации приватный: владелец репозитория делает его публичным один раз
+(GitHub → Packages → yearbook-server → Package settings → Change visibility → Public). Иначе setup спросит токен
+GitHub с правом `read:packages`, а без него соберёт образ из исходников (тогда автообновление выключено).
+
+- Логи: `docker compose logs -f yearbook`. Обновить руками: `./update.sh`.
+- Собрать из исходников: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+- Резервная копия: `docker run --rm -v yearbook_yearbook-data:/data -v $PWD:/out alpine tar czf /out/yearbook-data.tgz -C /data .`
 
 ## Запуск без Docker
 
@@ -67,7 +83,9 @@ relayServer/build/install/relayServer/bin/relayServer
 - `RELAY_RETENTION_DAYS` (120): сколько хранить журнал изменений.
 - `RELAY_MAX_BLOB_MB` (8).
 - `RELAY_REGISTRATION`: `open` (по умолчанию) или `closed`. Когда все друзья зарегистрировались, закройте регистрацию.
-- `TMDB_API_KEY`, `RAWG_API_KEY`: необязательные, их получат вошедшие пользователи.
+- `TMDB_API_KEY`, `RAWG_API_KEY`, `SPOTIFY_CLIENT_ID`, `MAL_CLIENT_ID`: необязательные общие ключи, их получат вошедшие пользователи.
+  Для Spotify и MAL в панели разработчика добавьте Redirect URI `http://127.0.0.1:43123/callback/spotify` и `.../callback/mal`;
+  Spotify в Development mode пускает только пользователей, добавленных в Dashboard → User Management.
 
 ### systemd
 
@@ -111,7 +129,11 @@ Caddy сам получит сертификат. Открывать порт 80
 итоги текущего года и месяца — часы по разделам, топы игр, артистов, треков, аниме, манги, фильмов и сериалов,
 плюс игры за всё время. Истории по дням и времени в нём нет. Профиль обновляется сам раз в полчаса, его видят
 только подтверждённые друзья. Выключение переключателя удаляет профиль с сервера. На странице друга — сравнение
-итогов, разделы парами полос и общее в топах.
+итогов, совместимость вкусов, «кто больше», ритм, общее и советы; позиции топов открывают страницы игр, артистов и тайтлов.
+Кнопка «Сравнить компанию» сравнивает сразу всех друзей, которые делятся статистикой. В «Итогах» за текущий год или месяц
+появляются истории про друзей: место в компании, самый близкий по вкусу друг и что вас объединяет.
+
+Демо с тестовыми друзьями на локальном сервере — в ветке `demo`: `powershell -ExecutionPolicy Bypass -File tools\demo.ps1`.
 
 ## Резервные копии сервера
 

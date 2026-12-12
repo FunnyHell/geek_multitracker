@@ -9,6 +9,8 @@ import app.yearbook.net.get
 import app.yearbook.net.list
 import app.yearbook.net.long
 import app.yearbook.net.str
+import app.yearbook.sql.SqlPort
+import app.yearbook.sql.queryOne
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.Json
@@ -20,8 +22,27 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** Строка топа в профиле: игра, артист, тайтл… [count] — прослушивания, серии и т. п. */
-data class ProfileItem(val name: String, val ms: Long, val count: Int = 0, val image: String? = null)
+/**
+ * Строка топа в профиле: игра, артист, тайтл… [count] — прослушивания, серии и т. п.
+ * [ref] — глобальная ссылка, по которой страницу можно открыть и у друга: `steam:<appid>`, `game:<id>`,
+ * `spotify:<id>`, `mal:<ANIME|MANGA>:<id>`, `tmdb:<MOVIE|TV>:<id>`. Нет ссылки — откроется поиск по названию.
+ */
+data class ProfileItem(val name: String, val ms: Long, val count: Int = 0, val image: String? = null, val ref: String? = null)
+
+/** Что за позиция топа — для поиска глобальной ссылки. */
+enum class RefKind { GAME, ARTIST, MEDIA, WATCH }
+
+/** Глобальные ссылки на позиции топов по локальной БД (id строк → Steam/Spotify/MAL/TMDB). */
+class ProfileRefs(private val sql: SqlPort) {
+    fun ref(kind: RefKind, id: String): String? = runCatching {
+        when (kind) {
+            RefKind.GAME -> sql.queryOne("SELECT steam_app_id FROM game WHERE id = ?", listOf(id)) { it.long(0) }?.let { "steam:$it" } ?: "game:$id"
+            RefKind.ARTIST -> sql.queryOne("SELECT spotify_id FROM artist WHERE id = ?", listOf(id)) { it.string(0) }?.let { "spotify:$it" }
+            RefKind.MEDIA -> sql.queryOne("SELECT kind, mal_id FROM mal_media WHERE id = ?", listOf(id)) { "mal:${it.string(0)}:${it.long(1)}" }
+            RefKind.WATCH -> sql.queryOne("SELECT kind, tmdb_id FROM watch_item WHERE id = ?", listOf(id)) { "tmdb:${it.string(0)}:${it.long(1)}" }
+        }
+    }.getOrNull()
+}
 
 /** Сводка за период — всё, что видят друзья. Никаких сырых событий: только итоги и топы. */
 data class ProfilePeriod(
@@ -57,19 +78,22 @@ data class ProfilePeriod(
     companion object {
         const val TOP = 15
 
-        private fun List<Ranked>.items(n: Int = TOP) = take(n).map { ProfileItem(it.name, it.valueMs, it.count, it.imageUrl) }
-
-        fun from(label: String, s: PeriodStats) = ProfilePeriod(
+        fun from(label: String, s: PeriodStats, refs: ProfileRefs? = null): ProfilePeriod {
+            fun List<Ranked>.items(n: Int = TOP, kind: RefKind? = null) =
+                take(n).map { ProfileItem(it.name, it.valueMs, it.count, it.imageUrl, kind?.let { k -> refs?.ref(k, it.id) }) }
+            return ProfilePeriod(
             label = label,
             totalMs = s.totalTrackedMs,
             activeDays = s.byDay.count { it.value > 0 },
             byCategory = s.totalsByCategory.filterValues { it > 0 },
-            games = s.topGames.items(),
-            artists = (s.topArtists + s.topYtmArtists).sortedByDescending { it.valueMs }.distinctBy { it.name.lowercase() }.items(),
+            games = s.topGames.items(kind = RefKind.GAME),
+            artists = (s.topArtists.map { it to true } + s.topYtmArtists.map { it to false }).sortedByDescending { it.first.valueMs }
+                .distinctBy { it.first.name.lowercase() }.take(TOP)
+                .map { (r, spotify) -> ProfileItem(r.name, r.valueMs, r.count, r.imageUrl, if (spotify) refs?.ref(RefKind.ARTIST, r.id) else null) },
             tracks = s.topTracks.items(10),
-            anime = s.topAnime.items(),
-            manga = s.topManga.items(),
-            watched = s.topWatched.items(),
+            anime = s.topAnime.items(kind = RefKind.MEDIA),
+            manga = s.topManga.items(kind = RefKind.MEDIA),
+            watched = s.topWatched.items(kind = RefKind.WATCH),
             plays = s.playCount + s.ytmPlays,
             animeEpisodes = s.animeEpisodes,
             mangaChapters = s.mangaChapters,
@@ -82,7 +106,8 @@ data class ProfilePeriod(
                 .mapValues { (_, v) -> v.sumOf { it.value } }.filterValues { it > 0 },
             longestStreak = longestStreak(s.byDay),
             peakDayMs = s.peakDay?.second ?: 0,
-        )
+            )
+        }
 
         fun longestStreak(byDay: Map<Long, Long>): Int {
             var best = 0; var run = 0; var prev = Long.MIN_VALUE
@@ -117,7 +142,7 @@ data class SharedProfile(val nick: String, val updatedAt: Long, val periods: Map
         }
 
         private fun items(e: JsonElement?) = e.list.map {
-            ProfileItem(it["n"].str.orEmpty(), it["ms"].long ?: 0, (it["c"].long ?: 0).toInt(), it["img"].str)
+            ProfileItem(it["n"].str.orEmpty(), it["ms"].long ?: 0, (it["c"].long ?: 0).toInt(), it["img"].str, it["r"].str)
         }
 
         private fun period(p: JsonElement) = ProfilePeriod(
@@ -141,7 +166,7 @@ data class SharedProfile(val nick: String, val updatedAt: Long, val periods: Map
         )
 
         private fun List<ProfileItem>.json(): JsonArray = buildJsonArray {
-            forEach { i -> add(buildJsonObject { put("n", i.name); put("ms", i.ms); if (i.count > 0) put("c", i.count); i.image?.let { put("img", it) } }) }
+            forEach { i -> add(buildJsonObject { put("n", i.name); put("ms", i.ms); if (i.count > 0) put("c", i.count); i.image?.let { put("img", it) }; i.ref?.let { put("r", it) } }) }
         }
 
         private fun ProfilePeriod.json() = buildJsonObject {
@@ -159,12 +184,12 @@ data class SharedProfile(val nick: String, val updatedAt: Long, val periods: Map
 }
 
 /** Общее у двоих: имя и время каждого. Сравнение по имени без регистра и знаков препинания. */
-data class CommonItem(val name: String, val mineMs: Long, val theirsMs: Long)
+data class CommonItem(val name: String, val mineMs: Long, val theirsMs: Long, val ref: String? = null)
 
 fun commonItems(mine: List<ProfileItem>, theirs: List<ProfileItem>): List<CommonItem> {
     fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
     val other = theirs.associateBy { key(it.name) }
-    return mine.mapNotNull { m -> other[key(m.name)]?.let { CommonItem(m.name, m.ms, it.ms) } }
+    return mine.mapNotNull { m -> other[key(m.name)]?.let { CommonItem(m.name, m.ms, it.ms, m.ref ?: it.ref) } }
         .sortedByDescending { minOf(it.mineMs, it.theirsMs) }
 }
 
@@ -202,7 +227,10 @@ fun tasteMatch(mine: ProfilePeriod, theirs: ProfilePeriod): TasteMatch {
 /** Строка «кто больше»: значения и как показать. */
 data class Duel(val title: String, val mine: Long, val theirs: Long, val isTime: Boolean)
 
-fun duels(m: ProfilePeriod, t: ProfilePeriod): List<Duel> = listOf(
+fun duels(m: ProfilePeriod, t: ProfilePeriod): List<Duel> = allDuels(m, t).filter { it.mine > 0 || it.theirs > 0 }
+
+/** Все метрики, включая нулевые у обоих. */
+fun allDuels(m: ProfilePeriod, t: ProfilePeriod): List<Duel> = listOf(
     Duel("Всего", m.totalMs, t.totalMs, true),
     Duel("Активных дней", m.activeDays.toLong(), t.activeDays.toLong(), false),
     Duel("Серия дней подряд", m.longestStreak.toLong(), t.longestStreak.toLong(), false),
@@ -213,7 +241,7 @@ fun duels(m: ProfilePeriod, t: ProfilePeriod): List<Duel> = listOf(
     Duel("Серий аниме", m.animeEpisodes.toLong(), t.animeEpisodes.toLong(), false),
     Duel("Глав манги", m.mangaChapters.toLong(), t.mangaChapters.toLong(), false),
     Duel("Фильмы и сериалы", m.byCategory[ActivityCategory.MOVIES] ?: 0, t.byCategory[ActivityCategory.MOVIES] ?: 0, true),
-).filter { it.mine > 0 || it.theirs > 0 }
+)
 
 /** Пик активности: час суток с наибольшим временем, null — данных нет. */
 fun peakHour(hours: List<Long>): Int? = hours.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0 }?.index
@@ -271,4 +299,31 @@ class SocialService(private val account: AccountService) {
         const val SHARE = "social.share"
         const val PUBLISHED_AT = "social.published_at"
     }
+}
+
+/** Позиция, которая есть в топах у нескольких участников: время каждого. */
+data class GroupItem(val name: String, val ref: String?, val byUser: Map<String, Long>)
+
+/** Общее в компании: позиции из топов хотя бы двух участников, сначала те, что у большего числа. */
+fun groupCommon(profiles: Map<String, ProfilePeriod>, select: (ProfilePeriod) -> List<ProfileItem>): List<GroupItem> {
+    fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    val byKey = LinkedHashMap<String, Triple<String, String?, MutableMap<String, Long>>>()
+    for ((user, p) in profiles) for (i in select(p)) {
+        val e = byKey.getOrPut(key(i.name)) { Triple(i.name, i.ref, LinkedHashMap()) }
+        e.third[user] = (e.third[user] ?: 0L) + i.ms
+        if (e.second == null && i.ref != null) byKey[key(i.name)] = Triple(e.first, i.ref, e.third)
+    }
+    return byKey.values.filter { it.third.size >= 2 }
+        .map { GroupItem(it.first, it.second, it.third) }
+        .sortedWith(compareByDescending<GroupItem> { it.byUser.size }.thenByDescending { it.byUser.values.sum() })
+}
+
+/** Попарная совместимость вкусов (общая) для всех пар участников. */
+fun matchMatrix(profiles: Map<String, ProfilePeriod>): Map<Pair<String, String>, Double> {
+    val users = profiles.keys.toList()
+    val out = LinkedHashMap<Pair<String, String>, Double>()
+    for (i in users.indices) for (j in i + 1 until users.size) {
+        tasteMatch(profiles.getValue(users[i]), profiles.getValue(users[j])).overall?.let { out[users[i] to users[j]] = it }
+    }
+    return out
 }
