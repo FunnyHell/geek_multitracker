@@ -56,6 +56,22 @@ class RelaySyncTest {
         assertTrue(server.spaces.values.flatten().none { (_, blob) -> blob.decodeToString().contains("Секретная") || blob.size < plain.size })
     }
 
+    /** По этому признаку телефон решает, нужно ли что-то отправлять при закрытии. */
+    @Test
+    fun knowsAboutUnsentChanges() = runBlocking {
+        val config = RelayConfig.generate("https://relay.example")
+        val server = FakeRelay()
+        val pc = Node(config)
+        val phone = Node(config)
+        assertEquals(false, phone.relay.hasUnsent(), "пустое устройство")
+        pc.habit("a")
+        assertTrue(pc.relay.hasUnsent())
+        pc.relay.syncOnce(server)
+        assertEquals(false, pc.relay.hasUnsent())
+        phone.relay.syncOnce(server)
+        assertEquals(false, phone.relay.hasUnsent(), "чужие изменения пересылать не нужно")
+    }
+
     @Test
     fun relayLinkRoundTrips() {
         val c = RelayConfig.generate("https://relay.example/")

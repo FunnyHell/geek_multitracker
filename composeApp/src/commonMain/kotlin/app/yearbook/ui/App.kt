@@ -38,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -127,6 +129,8 @@ fun YearbookApp(vm: AppViewModel) {
             else -> destination
         }
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        // Период показанных данных (не выбранный: расчёт нового занимает время) — по нему графики проигрывают появление.
+        val shownPeriod by remember { vm.dashboard.map { it?.choice }.distinctUntilChanged() }.collectAsState(null)
         val actions = AppActions(
             openSettings = { destination = Destination.SETTINGS }.takeIf { compact },
             isDark = dark,
@@ -164,7 +168,7 @@ fun YearbookApp(vm: AppViewModel) {
                     Destination.HABITS, Destination.GAMES -> 1500.dp
                     else -> 1400.dp
                 }
-                CompositionLocalProvider(LocalAppActions provides actions) {
+                CompositionLocalProvider(LocalAppActions provides actions, app.yearbook.ui.charts.LocalRevealKey provides shownPeriod) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = maxWidth).fillMaxSize()) {
                             if (!app.yearbook.ui.screens.EntityHost(vm, width)) when (current) {
@@ -187,6 +191,7 @@ fun YearbookApp(vm: AppViewModel) {
                             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                         ) {
                             app.yearbook.ui.screens.AuthProblemBanner(vm, onOpenSettings = { vm.nav.clear(); destination = Destination.SETTINGS })
+                            app.yearbook.ui.screens.UpdateBanner(vm)
                             app.yearbook.ui.screens.NewAppsBanner(vm, Modifier)
                             // В окне ПК сообщения показывает Main.kt: там они лежат поверх своей рамки.
                             if (!vm.platform.isDesktop) {

@@ -94,6 +94,9 @@ val generateBuiltInKeys by tasks.registering {
     val igdb = builtInKey("yearbook.igdb.clientId", "YEARBOOK_IGDB_CLIENT_ID")
     val tmdb = builtInKey("yearbook.tmdb.apiKey", "YEARBOOK_TMDB_API_KEY")
     val rawg = builtInKey("yearbook.rawg.apiKey", "YEARBOOK_RAWG_API_KEY")
+    // Версия сборки — для проверки обновлений; без параметра (сборка для разработки) её нет.
+    val version = providers.gradleProperty("yearbook.versionName").orElse("")
+    inputs.property("version", version)
     inputs.property("tmdb", tmdb)
     inputs.property("rawg", rawg)
     inputs.property("spotify", spotify)
@@ -119,6 +122,7 @@ val generateBuiltInKeys by tasks.registering {
             |    val igdbClientId: String? = ${lit(igdb.get())}
             |    val tmdbApiKey: String? = ${lit(tmdb.get())}
             |    val rawgApiKey: String? = ${lit(rawg.get())}
+            |    val appVersion: String? = ${lit(version.get())}
             |}
             |""".trimMargin(),
         )

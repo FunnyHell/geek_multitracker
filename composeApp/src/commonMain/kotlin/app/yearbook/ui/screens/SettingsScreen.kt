@@ -88,6 +88,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         SectionsCard(vm)
         DataCard(vm)
 
+        UpdateCard(vm)
         SectionCard("Это устройство") {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
         }

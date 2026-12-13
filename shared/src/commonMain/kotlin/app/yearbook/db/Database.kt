@@ -8,6 +8,7 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlPreparedStatement
 import app.yearbook.sql.SqlPort
 import app.yearbook.sql.SqlRow
+import app.yearbook.sync.LocalKeys
 import app.yearbook.sync.SyncSchema
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -93,8 +94,10 @@ class SqlDelightPort(private val driver: SqlDriver, private val transacter: Tran
 
 /**
  * UI и демон — разные процессы над одной БД. Слушатели Flow SQLDelight видят только свои записи,
- * поэтому раз в [periodMs] читаем `PRAGMA data_version`: оно меняется, только когда коммитит
- * другое соединение, — и тогда уведомляем все запросы.
+ * поэтому раз в [periodMs] сверяем отметки журнала в local_state: счётчик своих изменений, последний HLC и место,
+ * до которого дочитан сервер, — они сдвигаются с любой записью в синхронизируемые таблицы.
+ * `PRAGMA data_version` не годится: драйвер на ПК открывает соединение на каждый запрос, а оно сравнимо
+ * только внутри одного соединения. Пульс идущей сессии отметок не меняет — лишних пересчётов нет.
  */
 class CrossProcessChangeWatcher(private val port: SqlPort, private val driver: SqlDriver, private val periodMs: Long = 1_000) {
     private val allTables: Array<String> =
@@ -113,7 +116,10 @@ class CrossProcessChangeWatcher(private val port: SqlPort, private val driver: S
         }
     }
 
-    private fun version(): Long = port.query("PRAGMA data_version") { it.long(0) ?: 0L }.first()
+    private fun version(): List<String?> = port.query(
+        "SELECT value FROM local_state WHERE key IN (?, ?) OR (key >= ? AND key < ?) ORDER BY key",
+        listOf(LocalKeys.LAST_HLC, LocalKeys.NEXT_SEQ, "${LocalKeys.RELAY_PULLED}:", "${LocalKeys.RELAY_PULLED};"),
+    ) { it.string(0) }
 }
 
 /** Пути и имя файла БД. */

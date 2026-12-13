@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,6 +124,8 @@ fun TrackPage(vm: AppViewModel, id: String, width: WidthClass) {
     var info by remember(id) { mutableStateOf<TrackInfo?>(null) }
     var lyrics by remember(id) { mutableStateOf<Lyrics?>(null) }
     var loaded by remember(id) { mutableStateOf(false) }
+    val version by vm.dataVersion.collectAsState()
+    LaunchedEffect(id, version) { vm.localTrack(id)?.let { local = it } }
     LaunchedEffect(id) {
         val t = vm.localTrack(id) ?: return@LaunchedEffect
         local = t
@@ -226,6 +229,8 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
     var local by remember(id) { mutableStateOf<LocalArtist?>(null) }
     var info by remember(id) { mutableStateOf<ArtistInfo?>(null) }
     var error by remember(id) { mutableStateOf<String?>(null) }
+    val version by vm.dataVersion.collectAsState()
+    LaunchedEffect(id, version) { vm.localArtist(id)?.let { local = it } }
     LaunchedEffect(id) {
         val a = vm.localArtist(id) ?: return@LaunchedEffect
         local = a
@@ -340,6 +345,8 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
 fun AlbumPage(vm: AppViewModel, id: String, width: WidthClass) {
     var local by remember(id) { mutableStateOf<LocalAlbum?>(null) }
     var info by remember(id) { mutableStateOf<AlbumInfo?>(null) }
+    val version by vm.dataVersion.collectAsState()
+    LaunchedEffect(id, version) { vm.localAlbum(id)?.let { local = it } }
     LaunchedEffect(id) {
         val a = vm.localAlbum(id) ?: return@LaunchedEffect
         local = a

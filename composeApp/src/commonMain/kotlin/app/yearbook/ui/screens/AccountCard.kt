@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ import app.yearbook.ui.Fmt
 import app.yearbook.ui.SectionCard
 import app.yearbook.ui.StatusMessage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -81,6 +83,7 @@ fun AccountCard(vm: AppViewModel) {
         } else {
             Text("${account.nick} · ${account.server?.substringAfter("://")}", style = MaterialTheme.typography.titleSmall)
             EmptyHint("Данные шифруются на устройстве ключом, который знает только ваш пароль: сервер хранит шифротекст.")
+            AutoSyncHint(vm, v)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = { act { vm.platform.syncNow() } }) { Text("Синхронизировать") }
                 OutlinedButton(onClick = { vm.nav.open(app.yearbook.ui.Entity.Friends) }) { Text("Друзья →") }
@@ -92,6 +95,20 @@ fun AccountCard(vm: AppViewModel) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         StatusMessage(status)
     }
+}
+
+/** Как часто идёт автосинхронизация и когда была последняя. */
+@Composable
+private fun AutoSyncHint(vm: AppViewModel, version: Int) {
+    val data by vm.dataVersion.collectAsState()
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); tick++ } }
+    val last = remember(version, data, tick) { vm.lastSyncAgo() }
+    EmptyHint(
+        (if (vm.platform.isDesktop) "Синхронизация идёт сама каждые 5 минут." else
+            "Синхронизация идёт сама: при открытии, каждые 5 минут на экране и раз в час в фоне. При энергосбережении — только при открытии.") +
+            (last?.let { " Последняя — $it." } ?: ""),
+    )
 }
 
 @Composable

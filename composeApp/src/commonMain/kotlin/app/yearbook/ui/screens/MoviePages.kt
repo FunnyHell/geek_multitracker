@@ -91,7 +91,8 @@ fun MoviesScreen(vm: AppViewModel, width: WidthClass) {
     val color = CategoryColors.of(ActivityCategory.MOVIES)
     val version by watchVersion.collectAsState()
     var items by remember { mutableStateOf<List<WatchItem>?>(null) }
-    LaunchedEffect(version) { items = withContext(Dispatchers.Default) { vm.graph.watchlist.all() } }
+    val data by vm.dataVersion.collectAsState()
+    LaunchedEffect(version, data) { items = withContext(Dispatchers.Default) { vm.graph.watchlist.all() } }
     var query by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf<WatchStatus?>(null) }
     val sorts = remember {
@@ -207,7 +208,8 @@ fun MoviePage(vm: AppViewModel, e: Entity.Movie, width: WidthClass) {
     val version by watchVersion.collectAsState()
     var mine by remember(e) { mutableStateOf<WatchItem?>(null) }
     LaunchedEffect(e) { runCatching { vm.graph.tmdb.details(e.tmdbId, e.tv) }.onSuccess { d = it; if (it == null) error = "не найдено" }.onFailure { error = it.message } }
-    LaunchedEffect(e, version) { mine = withContext(Dispatchers.Default) { vm.graph.watchlist.find(e.tmdbId, e.tv) } }
+    val data by vm.dataVersion.collectAsState()
+    LaunchedEffect(e, version, data) { mine = withContext(Dispatchers.Default) { vm.graph.watchlist.find(e.tmdbId, e.tv) } }
     EntityScaffold(vm, if (e.tv) "Сериал" else "Фильм") {
         val m = d
         if (m == null) {

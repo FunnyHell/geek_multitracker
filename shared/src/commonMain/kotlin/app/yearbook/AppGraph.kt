@@ -93,6 +93,13 @@ class Settings(private val sql: SqlPort) {
         /** Программы, о которых уже сообщило уведомление. */
         const val NOTIFIED_APPS = "apps.notified"
         const val LANGUAGE = "ui.language"
+        /** Когда последний раз удалось связаться с сервером синхронизации (UTC ms). */
+        const val LAST_SYNC_AT = "sync.last_at"
+        /** Проверять новые версии приложения самому (по умолчанию включено). */
+        const val UPDATE_AUTO = "update.auto"
+        const val UPDATE_LATEST = "update.latest"
+        const val UPDATE_CHECKED_AT = "update.checked_at"
+        const val UPDATE_NOTIFIED = "update.notified"
         /** Раздел «Крутки» HoYoverse (по умолчанию скрыт). */
         const val GACHA_ENABLED = "hoyo.gacha"
 
@@ -130,6 +137,7 @@ class AppGraph(
     val settings = Settings(sql)
     val authAlerts = app.yearbook.collector.AuthAlerts(sql, clock::nowMs)
     val http by lazy { Http.client() }
+    val updates by lazy { app.yearbook.update.AppUpdates(settings, { http }, clock::nowMs) }
     val deviceName: String = settings[Settings.DEVICE_NAME] ?: profile.name
     val devicePlatform: String = profile.platform
 

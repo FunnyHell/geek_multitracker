@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +75,7 @@ private val PS_WUWA = (
 @Composable
 fun GachaScreen(vm: AppViewModel, width: WidthClass) {
     val scope = rememberCoroutineScope()
-    var version by remember { mutableIntStateOf(0) }
+    val version by vm.dataVersion.collectAsState()
     var games by remember { mutableStateOf<List<HoyoGame>>(emptyList()) }
     var game by rememberSaveable { mutableStateOf<HoyoGame?>(null) }
     var stats by remember { mutableStateOf<List<BannerStats>>(emptyList()) }
@@ -85,7 +86,7 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
     LaunchedEffect(game, version) { stats = game?.let { g -> withContext(Dispatchers.Default) { vm.graph.gacha.stats(g) } }.orEmpty() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ImportCard(vm) { version++ }
+        ImportCard(vm)
         if (games.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             games.forEach { g -> FilterChip(g == game, { game = g }, label = { Text(g.title) }) }
         }
@@ -112,7 +113,7 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
 }
 
 @Composable
-private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
+private fun ImportCard(vm: AppViewModel) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
@@ -123,7 +124,7 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
         runCatching { vm.graph.gacha.import(link) { status = it } }.fold(::imported) { "Ошибка: ${it.message}" }
     fun launch(block: suspend () -> String) {
         busy = true
-        scope.launch { status = block(); busy = false; onImported() }
+        scope.launch { status = block(); busy = false }
     }
     SectionCard("Импорт") {
         EmptyHint("Откройте историю круток в игре, затем нажмите «Импортировать».")

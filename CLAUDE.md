@@ -31,8 +31,17 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
   Окно — `SystemProxy`, Windows-демон — `WindowsProxy` (WinHTTP сама прокси Windows не берёт). Клиентов мимо `Http.client()` для интернета не создавать.
 - Об изменении данных экраны узнают по `change_log`: сигнал даёт `SqlDelightPort.transaction` (свой процесс) и
   `CrossProcessChangeWatcher` (демон → окно на ПК).
+  Наблюдатель раз в секунду читает отметки в `local_state`; `PRAGMA data_version` не годится: JDBC открывает соединение на каждый запрос.
+  Экраны со своими запросами перечитывают их по `vm.dataVersion`.
+- Автосинхронизация — `SyncCoordinator.autoSync`: демон раз в 5 минут и при открытии окна (`POST /sync/auto`); Android — при открытии,
+  раз в 5 минут на экране (не в энергосбережении), после выхода при неотправленном (`SyncWorker`) и раз в час в фоне (`CollectWorker`).
 - Регулярки в общем коде: экранировать и закрывающую `\}` — на JVM одиночная `}` проходит, а на Android приложение падает (`AndroidRegexTest`).
 - «Нужно войти заново»: `AuthRequiredException` в коллекторе → `AuthAlerts` → уведомление (трей, Android) и плашка `AuthProblemBanner`.
+- Обновление приложения: `AppUpdates` (shared) читает последний релиз GitHub, `UpdateModel`/`UpdateCard` — интерфейс, `Updater` (ПК) качает файл,
+  сверяет SHA-256 и запускает `update.ps1`/`update.sh` (desktopMain/resources): замена файлов, откат при ошибке, запуск новой версии.
+  Имена файлов релиза (`-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x64.*`, `-android.apk`) менять нельзя: по ним ищут установленные версии.
+  Версия сборки — `BuiltInKeys.appVersion` из `-Pyearbook.versionName`; без параметра обновления не предлагаются, поэтому `installDesktop` запускать с ним.
+  Проверка: `YEARBOOK_DATA_DIR` + `YEARBOOK_UPDATE_URL` (JSON в формате GitHub).
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
   Новый ключ или вход добавлять в `ConnectionSync.GROUPS`, чтобы он переносился на другие устройства; удалять — через `vm.disconnect`/`saveSecret(key, null)`.
 
@@ -61,7 +70,7 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Комплект для сервера друга (Linux): `python tools/make_server_kit.py` → `build/yearbook-server-<дата>.tar.gz` с `.env` и ключами
   из `local.properties` (не коммитить). Шаблон — `deploy/kit/`, установку и автообновление проверяет CI (задача `server`).
 - Демо друзей — в ветке `demo` (`tools/demo.ps1`, `DemoSeed`), в `main` его нет.
-- Демон на Windows: значок и VERSIONINFO вшиваются задачей `compileWinResources` (windres из тулчейна Kotlin/Native).
+- Демон на Windows: значок, манифест (UTF-8 для путей с русскими буквами) и VERSIONINFO вшиваются задачей `compileWinResources` (windres из тулчейна Kotlin/Native).
 - CI: `.github/workflows/build.yml` — Android APK, Windows MSI и zip, Linux deb/rpm/tar.gz, сервер (тесты, образ).
   Push в main с изменениями сервера → образ `ghcr.io/funnyhell/yearbook-server:latest`, серверы друзей подтягивают его сами.
   Тег `vX.Y.Z` → релиз на GitHub. Релизы — только по просьбе пользователя.

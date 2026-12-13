@@ -34,7 +34,8 @@ import app.yearbook.ui.AppViewModel
 @Composable
 internal fun rememberRatings(vm: AppViewModel, kind: RatedKind): Map<String, Int> {
     val version by vm.ratingsVersion.collectAsState()
-    return remember(version, kind) { runCatching { vm.graph.ratings.all(kind) }.getOrDefault(emptyMap()) }
+    val data by vm.dataVersion.collectAsState()
+    return remember(version, data, kind) { runCatching { vm.graph.ratings.all(kind) }.getOrDefault(emptyMap()) }
 }
 
 /**

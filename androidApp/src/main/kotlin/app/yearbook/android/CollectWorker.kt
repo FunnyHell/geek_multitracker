@@ -4,8 +4,10 @@ import app.yearbook.android.widget.refreshWidgets
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -43,7 +45,7 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         for (c in collectors) {
             runCatching { c.start(); host.runOnce(c) }
         }
-        runCatching { app.sync.syncAll() }
+        app.sync.autoSync(maxAgeMs = 60_000, pushNow = true)
         runCatching { NewAppsNotifier.check(applicationContext, graph) }
         runCatching { refreshWidgets(applicationContext) }
         return Result.success()
@@ -64,6 +66,24 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         fun runNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "$NAME-now", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<CollectWorker>().build(),
+            )
+        }
+    }
+}
+
+/** Разовая отправка после закрытия приложения. Без сети ждёт её появления, сам по себе телефон не будит. */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        (applicationContext as YearbookApplication).sync.autoSync(maxAgeMs = 60_000, pushNow = true)
+        return Result.success()
+    }
+
+    companion object {
+        fun enqueue(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "yearbook-push", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SyncWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build(),
             )
         }
     }

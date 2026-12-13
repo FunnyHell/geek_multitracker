@@ -100,7 +100,7 @@ class DaemonVault(private val daemon: DaemonClient) : CredentialVault {
     override fun delete(key: String) { daemon.call("DELETE", "/vault/${key(key)}") }
 }
 
-class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) : Platform {
+class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope, private val updater: Updater) : Platform {
     override val isDesktop = true
     private val status = MutableStateFlow<Map<String, CollectorStatus>>(emptyMap())
     override val collectorStatus: StateFlow<Map<String, CollectorStatus>> = status
@@ -141,6 +141,9 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope) :
     }
     override fun userFunFactsJson(): String? = File(DataDir.path, "equivalents.json").takeIf { it.exists() }?.readText()
     override suspend fun installedApps(): List<app.yearbook.ui.InstalledApp> = withContext(Dispatchers.IO) { InstalledAppsScanner.scan() }
+    override fun canInstall(release: app.yearbook.update.AppRelease) = updater.asset(release) != null
+    override suspend fun installUpdate(release: app.yearbook.update.AppRelease, progress: (Float) -> Unit) =
+        withContext(Dispatchers.IO) { updater.install(release, progress) }
     override fun reloadCollectors() { runCatching { daemon.call("POST", "/reload") } }
     override val hasTray = true
     override fun onThemeColors(background: Int, onBackground: Int, dark: Boolean) {
@@ -207,9 +210,17 @@ fun main() {
         oauthRedirect = { "http://127.0.0.1:43123/callback/$it" },
     )
     scope.launch(Dispatchers.IO) { CrossProcessChangeWatcher(graph.sql, driver).run() }
-    val platform = DesktopPlatform(daemon, scope)
+    // Проверка самого обновления идёт в отдельной копии данных со своим источником релизов.
+    if (DataDir.isolated != null) System.getenv("YEARBOOK_UPDATE_URL")?.let { graph.updates.feedUrl = it }
+    val updater = Updater(graph.updates) {
+        // Демон закрывается и сам просит закрыться окно; без демона окно закрывает тот же файл.
+        runCatching { daemon.call("POST", "/quit") }
+        File(dataDir, "ui.quit").writeText("quit")
+    }
+    val platform = DesktopPlatform(daemon, scope, updater)
     graph.connections.onChanged = platform::reloadCollectors
     val vm = AppViewModel(graph, platform)
+    runCatching { updater.finish() }.getOrNull()?.let { vm.toast.value = it }
 
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp))
@@ -220,6 +231,13 @@ fun main() {
             while (true) {
                 if (signal.exists()) { signal.delete(); close(); break }
                 delay(1_000)
+            }
+        }
+        // Свёрнутое окно ничего не пересчитывает; открытое или развёрнутое — сразу подтягивает новое с других устройств.
+        androidx.compose.runtime.LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow { !state.isMinimized }.collect { shown ->
+                vm.setVisible(shown)
+                if (shown) withContext(Dispatchers.IO) { runCatching { daemon.call("POST", "/sync/auto") } }
             }
         }
         Window(

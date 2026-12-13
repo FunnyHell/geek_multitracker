@@ -1,12 +1,17 @@
 package app.yearbook.sync.transport
 
 import app.yearbook.AppGraph
+import app.yearbook.Settings
 import app.yearbook.sync.Announcement
 import app.yearbook.sync.PairingOffer
 import app.yearbook.sync.RelaySync
 import app.yearbook.sync.SyncReport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 
 /**
  * Оркестрация синхронизации для процесса-коллектора (демон / Android):
@@ -57,8 +62,38 @@ class SyncCoordinator(
         return "Сопряжено с «${report.peer.displayName}»: отправлено ${report.sent}, получено ${report.received.applied}"
     }
 
+    /**
+     * Когда закончилась последняя попытка в этом процессе. Неудачная тоже считается, чтобы не стучаться без остановки,
+     * а оборванная (приложение свернули, система остановила работу) — нет: её нужно повторить при первой возможности.
+     */
+    @Volatile
+    private var attemptedAt = 0L
+
+    /** Есть ли на этом устройстве изменения, ещё не отправленные на сервер. */
+    fun hasUnsent(): Boolean = graph.relayConfig()?.let { RelaySync(graph.sql, graph.engine, graph.identity.deviceId, it).hasUnsent() } ?: false
+
+    /**
+     * Автоматическая синхронизация: молча пропускается, если она была меньше [maxAgeMs] назад или синхронизировать не с чем.
+     * [pushNow] — не ждать, если есть что отправить.
+     */
+    suspend fun autoSync(maxAgeMs: Long, pushNow: Boolean = false) {
+        val paired = graph.relayConfig() != null || graph.sql.query("SELECT 1 FROM sync_peer LIMIT 1") { 1 }.isNotEmpty()
+        if (!paired) return
+        val age = graph.clock.nowMs() - attemptedAt
+        if (age in 0 until maxAgeMs && !(pushNow && hasUnsent())) return
+        runCatching { syncAll() }.onFailure { if (it is CancellationException) throw it }
+    }
+
     suspend fun syncAll(): String = mutex.withLock {
+        val result = runCatching { exchange() }
+        currentCoroutineContext().ensureActive() // runCatching внутри обмена глотает и отмену
+        attemptedAt = graph.clock.nowMs()
+        result.getOrThrow()
+    }
+
+    private suspend fun exchange(): String {
         val lines = ArrayList<String>()
+        var changed = false
         val peers = graph.sql.query("SELECT peer_device_id, display_name, shared_secret, last_address FROM sync_peer WHERE last_address IS NOT NULL") {
             Triple(it.string(1)!!, it.bytes(2)!!, it.string(3)!!)
         }
@@ -67,6 +102,7 @@ class SyncCoordinator(
             lines += runCatching {
                 val r = client.sync(host, p, graph.syncSession(), secret)
                 remember(r, host)
+                changed = true
                 "$name — синхронизировано: отправлено ${r.sent}, получено ${r.received.applied}"
             }.getOrElse { "Ошибка: $name недоступно (${it.message})" }
         }
@@ -74,6 +110,8 @@ class SyncCoordinator(
             lines += runCatching {
                 val r = RelaySync(graph.sql, graph.engine, graph.identity.deviceId, cfg).syncOnce(RelayHttpApi(graph.http, cfg.url))
                 val failed = r.applied.failed
+                if (r.pushed > 0 || r.pulledBlobs > 0) changed = true
+                graph.settings[Settings.LAST_SYNC_AT] = graph.clock.nowMs().toString()
                 when {
                     failed.isNotEmpty() -> "Ошибка: не удалось применить изменений — ${failed.size}. ${failed.first().take(200)}"
                     r.pushed == 0 && r.applied.applied == 0 -> "Всё синхронизировано, новых изменений нет"
@@ -87,8 +125,8 @@ class SyncCoordinator(
                 }
                 .onFailure { lines += "Ошибка: подключения — ${it.message}" }
         }
-        graph.engine.compact()
-        (if (lines.isEmpty()) "Ошибка: нет сопряжённых устройств — сначала сопрягите их по ссылке" else lines.joinToString("\n")).also { lastMessage = it }
+        if (changed) graph.engine.compact()
+        return (if (lines.isEmpty()) "Ошибка: нет сопряжённых устройств — сначала сопрягите их по ссылке" else lines.joinToString("\n")).also { lastMessage = it }
     }
 
     /** Пир, найденный широковещательным анонсом: обновляем адрес, если он сопряжён. */

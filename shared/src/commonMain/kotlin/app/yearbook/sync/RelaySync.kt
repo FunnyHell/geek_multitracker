@@ -95,6 +95,12 @@ class RelaySync(
         return RelayReport(pushed, blobs, ApplyResult(applied, duplicate, stale, failed))
     }
 
+    /** Есть ли свои изменения, которых ещё нет на сервере. Сеть не нужна. */
+    fun hasUnsent(): Boolean {
+        val last = sql.queryOne("SELECT MAX(origin_seq) FROM change_log WHERE origin_device_id = ?", listOf(deviceId)) { it.long(0) } ?: 0L
+        return last > cursor(KEY_PUSHED)
+    }
+
     private fun seal(plain: ByteArray): ByteArray {
         val nonce = random.nextBytes(12)
         return nonce + Crypto.seal(config.encryptionKey, nonce, plain, config.spaceId.encodeToByteArray())
@@ -117,6 +123,6 @@ class RelaySync(
 
     private companion object {
         const val KEY_PUSHED = "relay_pushed_seq"
-        const val KEY_PULLED = "relay_pulled_blob"
+        const val KEY_PULLED = LocalKeys.RELAY_PULLED
     }
 }

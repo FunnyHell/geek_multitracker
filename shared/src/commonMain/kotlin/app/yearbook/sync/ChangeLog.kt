@@ -21,6 +21,9 @@ object LocalKeys {
     const val DEVICE_ID = "device_id"
     const val NEXT_SEQ = "next_seq"
     const val LAST_HLC = "last_hlc"
+
+    /** До какого блоба дочитан сервер; к ключу добавляется пространство: `relay_pulled_blob:<id>`. */
+    const val RELAY_PULLED = "relay_pulled_blob"
 }
 
 /**

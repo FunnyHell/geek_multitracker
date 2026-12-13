@@ -99,7 +99,8 @@ private class StoryActions(val openRanked: (StoryCard.Domain, Ranked) -> Unit, v
 fun WrappedScreen(vm: AppViewModel, width: WidthClass) {
     val dashboard by vm.dashboard.collectAsState()
     val choice by vm.period.collectAsState()
-    val base = dashboard?.cards.orEmpty()
+    // Истории не меняются, пока их смотрят: иначе автообновление данных возвращало бы к первой карточке.
+    val base = remember(dashboard?.choice) { dashboard?.cards.orEmpty() }
     // Истории про друзей — перед финальной карточкой; грузятся с сервера, поэтому появляются чуть позже.
     var friendCards by remember(choice) { mutableStateOf(emptyList<StoryCard>()) }
     LaunchedEffect(choice) { friendCards = runCatching { vm.friendStoryCards(choice) }.getOrDefault(emptyList()) }

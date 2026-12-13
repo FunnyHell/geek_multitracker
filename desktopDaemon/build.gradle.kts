@@ -60,10 +60,27 @@ val compileWinResources by tasks.registering {
         val v = (version.get().split('.').mapNotNull { it.toIntOrNull() } + listOf(0, 0, 0, 0)).take(4).joinToString(",")
         val vs = version.get()
         out.parentFile.mkdirs()
+        // UTF-8 для системных вызовов без «W»: иначе kotlinx-io не открывает файлы, у которых в пути есть русские буквы
+        // (папка программы, имя пользователя Windows). Работает с Windows 10 1903.
+        val manifest = File(out.parentFile, "yearbook-daemon.manifest")
+        manifest.writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+              <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+                <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+              </requestedPrivileges></security></trustInfo>
+              <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+                <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+              </windowsSettings></application>
+            </assembly>
+            """.trimIndent(),
+        )
         val rc = File(out.parentFile, "yearbook-daemon.rc")
         rc.writeText(
             """
             1 ICON "${icon.absolutePath.replace("\\", "/")}"
+            1 24 "${manifest.absolutePath.replace("\\", "/")}"
             1 VERSIONINFO
             FILEVERSION $v
             PRODUCTVERSION $v
@@ -110,6 +127,8 @@ kotlin {
             includeDirs(sqliteSrc)
             extraOpts("-libraryPath", sqliteOut.get().asFile.absolutePath)
         }
+        // Без этого смена версии или манифеста не пересобирала бы exe.
+        binaries.all { linkTaskProvider.configure { inputs.file(resOut) } }
         binaries.all { linkerOpts("-Wl,--subsystem,windows", resOut.get().asFile.absolutePath, "-lpsapi", "-lcrypt32", "-lshell32", "-ladvapi32", "-luser32", "-lgdi32") }
     }
     linuxX64 {

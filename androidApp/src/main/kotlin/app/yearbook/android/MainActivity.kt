@@ -32,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -91,16 +92,31 @@ class MainActivity : ComponentActivity() {
         vm?.setVisible(true)
         // Пока приложение на экране, устройство принимает входящую синхронизацию в LAN.
         lifecycleScope.launch(Dispatchers.IO) { runCatching { app.sync.startServer() } }
-        // И сразу подтягивает новое с других устройств, не дожидаясь ежечасного сбора.
+        // И само обменивается с другими устройствами: сразу при открытии, потом раз в 5 минут, пока экран перед глазами.
+        syncJob?.cancel()
+        syncJob = lifecycleScope.launch(Dispatchers.IO) {
+            app.autoSync()
+            val power = getSystemService(android.os.PowerManager::class.java)
+            while (true) {
+                delay(5 * 60_000L)
+                if (!power.isPowerSaveMode) app.autoSync()
+            }
+        }
+        // Сбор из сервисов — если последний был давно.
         CollectWorker.runIfStale(this)
     }
 
+    private var syncJob: kotlinx.coroutines.Job? = null
+
     override fun onStop() {
         super.onStop()
+        syncJob?.cancel()
         app.sync.stopServer()
         // Свёрнутое приложение не тикает часами интерфейса и не держит сервер — батарея не тратится.
         vm?.setVisible(false)
         lifecycleScope.launch { refreshWidgets(this@MainActivity) }
+        // Отмеченное сейчас уходит на другие устройства сразу, а не через час.
+        lifecycleScope.launch(Dispatchers.IO) { if (app.sync.hasUnsent()) SyncWorker.enqueue(applicationContext) }
     }
 
     override fun onNewIntent(intent: Intent) {

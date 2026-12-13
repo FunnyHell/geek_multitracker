@@ -103,11 +103,15 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         }
         scope.launch(Dispatchers.IO) {
             delay(30.seconds)
-            while (isActive) { runCatching { sync.syncAll() }; delay(15.minutes) }
+            while (isActive) { runCatching { sync.autoSync(maxAgeMs = 60_000) }; delay(5.minutes) }
         }
         scope.launch(Dispatchers.IO) {
             delay(1.minutes)
             while (isActive) { runCatching { checkNewApps() }; delay(30.minutes) }
+        }
+        scope.launch(Dispatchers.IO) {
+            delay(2.minutes)
+            while (isActive) { runCatching { checkAppUpdate() }; delay(60.minutes) }
         }
         val server = IpcServer(this, token)
         ipc = server
@@ -246,6 +250,13 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         val text = if (fresh.size == 1) "${fresh[0]} — отметить как игру или привычку? Нажмите, чтобы открыть Yearbook."
         else "${fresh.take(3).joinToString(", ")}${if (fresh.size > 3) " и ещё ${fresh.size - 3}" else ""} — отметить в Yearbook?"
         host.notify("Новая программа", text)
+    }
+
+    /** Вышла новая версия Yearbook → одно уведомление; обновление ставит окно. */
+    private suspend fun checkAppUpdate() {
+        graph.updates.checkIfStale() ?: return
+        val release = graph.updates.takeUnnotified() ?: return
+        host.notify("Вышла новая версия Yearbook ${release.version}", "Нажмите, чтобы открыть приложение и обновиться.")
     }
 
     suspend fun stop() {

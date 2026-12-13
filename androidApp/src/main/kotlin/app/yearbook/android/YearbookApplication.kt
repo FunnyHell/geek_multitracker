@@ -21,6 +21,10 @@ import app.yearbook.auth.CredentialVault
 import app.yearbook.db.DriverFactory
 import app.yearbook.sync.DeviceRegistry
 import app.yearbook.sync.transport.SyncCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
@@ -47,6 +51,11 @@ class YearbookApplication : Application(), WorkConfiguration.Provider {
     }
 
     val sync: SyncCoordinator by lazy { SyncCoordinator(graph, ::localIpv4) }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Синхронизация с экрана: начатая доводится до конца, даже если приложение сразу свернули. */
+    fun autoSync() { scope.launch { sync.autoSync(maxAgeMs = 60_000) } }
 
     override val workManagerConfiguration: WorkConfiguration
         get() = WorkConfiguration.Builder().setMinimumLoggingLevel(android.util.Log.WARN).build()

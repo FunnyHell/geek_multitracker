@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -101,6 +103,10 @@ interface Platform {
     val deadlockLogFound: Boolean? get() = null
     /** Deadlock запущен без -condebug — живой матч не виден. */
     val deadlockNoCondebug: StateFlow<Boolean> get() = NoCondebug
+    /** ПК: можно ли поставить эту версию прямо из приложения. */
+    fun canInstall(release: app.yearbook.update.AppRelease): Boolean = false
+    /** Скачать версию, закрыть приложение и заменить его файлы; вызывать, если [canInstall]. */
+    suspend fun installUpdate(release: app.yearbook.update.AppRelease, progress: (Float) -> Unit) = Unit
 }
 
 /** Найденное общим поиском. */
@@ -195,6 +201,14 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     /** Любая синхронизируемая запись меняет change_log — это и есть сигнал «данные изменились». */
     private val dbChanges = graph.database.syncQueries.versionVector().asFlow().map { }.onStart { emit(Unit) }
 
+    private val visible = MutableStateFlow(true)
+
+    /** То же, но только пока окно видно: свёрнутое ничего не пересчитывает, а при возврате берёт последнее состояние. */
+    private val visibleChanges = combine(dbChanges, visible) { _, shown -> shown }.filter { it }
+
+    /** Растёт, когда данные изменились (своя запись, сбор, синхронизация): экраны со своими запросами перечитывают их. */
+    val dataVersion = MutableStateFlow(0)
+
     /** Короткое сообщение поверх окна (результат перетаскивания файла и т. п.). */
     val toast = MutableStateFlow<String?>(null)
 
@@ -208,6 +222,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         }.getOrElse { "$name: ${it.message}" }
     }
 
+    val update = UpdateModel(graph, platform, viewModelScope).also { it.watch() }
     val backups by lazy { app.yearbook.backup.BackupManager(graph.sql, graph.settings, graph.clock, platform::deleteFile) }
 
 
@@ -483,8 +498,15 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     private fun ago(ms: Long?): String {
         if (ms == null || ms <= 0) return "данных пока нет"
+        return "данные " + since(ms)
+    }
+
+    /** «5 мин назад» — когда последний раз удалось связаться с сервером; null — ещё ни разу. */
+    fun lastSyncAgo(): String? = graph.settings[Settings.LAST_SYNC_AT]?.toLongOrNull()?.let(::since)
+
+    private fun since(ms: Long): String {
         val d = graph.clock.nowMs() - ms
-        return "данные " + when {
+        return when {
             d < 2 * 60_000 -> "только что"
             d < 3_600_000 -> "${d / 60_000} мин назад"
             d < 86_400_000 -> "${d / 3_600_000} ч назад"
@@ -620,7 +642,6 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         }.toMap()
     }
 
-    private val visible = MutableStateFlow(true)
 
     /** Общий поиск по своим данным: игры, тайтлы, артисты, треки, альбомы, привычки. */
     suspend fun searchLocal(query: String): List<SearchHit> = withContext(Dispatchers.Default) {
@@ -755,7 +776,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             while (true) { runCatching { refreshAuthProblems() }; delay(10_000) }
         }
         viewModelScope.launch {
-            combine(period, dbChanges.debounce(800)) { p, _ -> p }.collect { p ->
+            combine(period, visibleChanges.debounce(800).onEach { dataVersion.value++ }) { p, _ -> p }.collect { p ->
                 guarded("посчитать статистику") { dashboard.value = compute(p) }
             }
         }
@@ -765,6 +786,13 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
                 guarded("прочитать данные") {
                     val t = withContext(Dispatchers.Default) { graph.habits.runningTimers() }
                     if (t != timers.value || !timersShown) { timersShown = true; timers.value = t; platform.onTimersChanged(t) }
+                }
+                delay(300)
+            }
+        }
+        viewModelScope.launch {
+            visibleChanges.conflate().collect {
+                guarded("прочитать данные") {
                     habits.value = withContext(Dispatchers.Default) { loadHabits() }
                     withContext(Dispatchers.Default) {
                         refreshMal()

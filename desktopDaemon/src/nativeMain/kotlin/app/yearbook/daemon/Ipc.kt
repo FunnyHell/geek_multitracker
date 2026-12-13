@@ -24,6 +24,9 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.http.decodeURLPart
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.time.Duration.Companion.minutes
 
@@ -64,6 +67,8 @@ class IpcServer(private val daemon: Daemon, private val token: String) {
                     call.respondText("ok")
                 }
                 post("/autostart") { daemon.applyAutostart(); call.respondText("ok") }
+                // Окно открыли или развернули: подтянуть новое с других устройств, ответа не ждут.
+                post("/sync/auto") { daemon.scope.launch(Dispatchers.IO) { daemon.sync.autoSync(maxAgeMs = 60_000) }; call.respondText("ok") }
                 post("/sync") { call.respondText(daemon.sync.syncAll()) }
                 get("/pairing") {
                     val link = daemon.sync.createPairingLink() ?: return@get call.respond(HttpStatusCode.ServiceUnavailable, "Нет сетевого адреса")

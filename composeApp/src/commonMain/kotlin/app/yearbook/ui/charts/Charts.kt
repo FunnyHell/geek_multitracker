@@ -54,9 +54,13 @@ import app.yearbook.ui.Fmt
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/** Анимация появления 0→1 при смене данных [key]. */
+/** Что считается новой картиной для графиков: период показанных данных. */
+val LocalRevealKey = androidx.compose.runtime.compositionLocalOf<Any?> { null }
+
+/** Анимация появления 0→1 при открытии и смене периода. Автообновление тех же данных её не повторяет. */
 @Composable
-fun rememberReveal(key: Any?, durationMs: Int = 700): Float {
+fun rememberReveal(durationMs: Int = 700): Float {
+    val key = LocalRevealKey.current
     val a = remember(key) { Animatable(0f) }
     LaunchedEffect(key) { a.animateTo(1f, tween(durationMs, easing = FastOutSlowInEasing)) }
     return a.value
@@ -113,7 +117,7 @@ data class StackedBar(val label: String, val segments: List<BarSegment>, val tit
  */
 @Composable
 fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, height: Int = 180, format: ((Float) -> String)? = null) {
-    val reveal = rememberReveal(bars)
+    val reveal = rememberReveal()
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
@@ -182,7 +186,7 @@ fun WeekHourHeatmap(
     weeks: Double = 1.0,
 ) {
     val avg = { ms: Long -> if (weeks <= 1.0) ms else (ms / weeks).toLong() }
-    val reveal = rememberReveal(grid)
+    val reveal = rememberReveal()
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val empty = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -271,7 +275,7 @@ data class Slice(val label: String, val color: Color, val value: Float, val deta
 /** Кольцевая диаграмма долей с легендой. */
 @Composable
 fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: Modifier = Modifier) {
-    val reveal = rememberReveal(slices, 900)
+    val reveal = rememberReveal(900)
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
     val sel = rememberChartSelection<Int>(slices)
     var side by remember { mutableStateOf(0f) }
@@ -330,7 +334,7 @@ fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: M
 /** График-область по дням (активность за период). */
 @Composable
 fun AreaChart(values: List<Float>, color: Color, modifier: Modifier = Modifier, height: Int = 120, pointLabel: ((Int) -> String)? = null) {
-    val reveal = rememberReveal(values)
+    val reveal = rememberReveal()
     val sel = rememberChartSelection<Int>(values)
     var width by remember { mutableStateOf(0f) }
     fun indexAt(p: Offset): Int? = if (values.size < 2 || width <= 0f) null else (p.x / (width / (values.size - 1)) + 0.5f).toInt().coerceIn(values.indices)
@@ -431,7 +435,7 @@ fun RankList(
     onOpen: ((Ranked) -> Unit)? = null,
     valueText: (Ranked) -> String = { Fmt.hours(it.valueMs) },
 ) {
-    val reveal = rememberReveal(items)
+    val reveal = rememberReveal()
     val maxV = max(items.maxOfOrNull { it.valueMs } ?: 1L, 1L).toFloat()
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
