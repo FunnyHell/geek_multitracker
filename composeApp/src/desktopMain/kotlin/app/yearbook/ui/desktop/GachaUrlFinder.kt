@@ -2,6 +2,7 @@ package app.yearbook.ui.desktop
 
 import app.yearbook.collector.hoyo.HoyoGame
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Ссылки на историю круток из файлов установленных игр (то же, что делает tools/hoyo-gacha-url.ps1). Ничего не отправляет.
@@ -46,7 +47,7 @@ object GachaUrlFinder {
         .filter { it.isFile && LOG_NAME.matches(it.name) }
         .sortedByDescending { it.lastModified() }.take(MAX_LOGS)
         .firstNotNullOfOrNull { f ->
-            runCatching { HoyoGame.findUrl(HoyoGame.decodeWuwaLog(f.readBytes())) }.getOrNull()?.takeIf { HoyoGame.ofUrl(it) == HoyoGame.WUWA }
+            runCatching { HoyoGame.findUrl(HoyoGame.decodeWuwaLog(readShared(f))) }.getOrNull()?.takeIf { HoyoGame.ofUrl(it) == HoyoGame.WUWA }
         }
 
     /** Папки …_Data установленной игры HoYoverse — из её логов. */
@@ -64,23 +65,25 @@ object GachaUrlFinder {
                     .maxByOrNull { it.lastModified() }
             }
             .sortedByDescending { it.lastModified() }
-            .firstNotNullOfOrNull { f ->
-                // Игра держит файл открытым — читаем копию.
-                val tmp = File.createTempFile("yearbook", ".cache")
-                try {
-                    f.copyTo(tmp, overwrite = true)
-                    HoyoGame.findUrl(String(tmp.readBytes(), Charsets.ISO_8859_1))
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    tmp.delete()
-                }
-            }
+            .firstNotNullOfOrNull { f -> HoyoGame.findUrl(String(readShared(f), Charsets.ISO_8859_1)) }
 
-    /** Ссылки всех установленных игр; null — игра есть, но истории круток в её файлах нет. */
-    fun findAll(steamRoots: List<File>): Map<HoyoGame, String?> = HoyoGame.entries.mapNotNull { g ->
+    /**
+     * Пока история открыта, игра держит кэш с правом удаления: прочитать его может только тот, кто разрешает
+     * общий доступ на удаление. Files (NIO) разрешает, а File.readBytes/copyTo на Java 17 — нет и падает.
+     */
+    internal fun readShared(f: File): ByteArray = Files.readAllBytes(f.toPath())
+
+    /** Ссылки всех установленных игр; ошибка — игра есть, но ссылки нет (текст объясняет почему). */
+    fun findAll(steamRoots: List<File>): Map<HoyoGame, Result<String>> = HoyoGame.entries.mapNotNull { g ->
         val dirs = if (g == HoyoGame.WUWA) wuwaDirs(steamRoots) else hoyoDirs(g)
-        if (dirs.isEmpty()) null else g to (if (g == HoyoGame.WUWA) findWuwa(dirs) else findHoyo(dirs))
+        if (dirs.isEmpty()) null else g to runCatching {
+            val url = try {
+                if (g == HoyoGame.WUWA) findWuwa(dirs) else findHoyo(dirs)
+            } catch (e: java.io.IOException) {
+                error("не удалось прочитать файлы игры (${e.message ?: e::class.simpleName})")
+            }
+            url ?: error("ссылка не найдена — откройте историю круток в игре")
+        }
     }.toMap()
 
     private const val MAX_LOGS = 12

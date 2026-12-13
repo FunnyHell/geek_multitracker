@@ -36,6 +36,7 @@ import app.yearbook.collector.hoyo.BannerStats
 import app.yearbook.collector.hoyo.HoyoGame
 import app.yearbook.collector.hoyo.HoyoLab
 import app.yearbook.collector.hoyo.HoyoRecord
+import app.yearbook.collector.hoyo.ImportResult
 import app.yearbook.ui.AppViewModel
 import app.yearbook.ui.EmptyHint
 import app.yearbook.ui.Fmt
@@ -117,8 +118,9 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(!vm.platform.isDesktop) }
-    suspend fun import(link: String, game: HoyoGame?): String = runCatching { vm.graph.gacha.import(link) { status = it } }
-        .fold({ "${it.game.title}: " + if (it.added > 0) "+${it.added}" else "новых нет" }, { (game?.let { g -> "${g.title}: " } ?: "Ошибка: ") + it.message })
+    fun imported(r: ImportResult) = "${r.game.title}: " + if (r.added > 0) "+${r.added}" else "новых нет"
+    suspend fun import(link: String): String =
+        runCatching { vm.graph.gacha.import(link) { status = it } }.fold(::imported) { "Ошибка: ${it.message}" }
     fun launch(block: suspend () -> String) {
         busy = true
         scope.launch { status = block(); busy = false; onImported() }
@@ -130,10 +132,11 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
                 launch {
                     val found = vm.platform.findGachaUrls()
                     // Каждая игра — отдельно: просроченная ссылка одной не мешает остальным.
-                    if (found.values.all { it == null }) "Ошибка: ссылка не найдена — откройте историю круток в игре"
+                    if (found.isEmpty()) "Ошибка: игры с крутками не найдены на этом ПК"
                     else found.map { (g, link) ->
-                        if (link != null) import(link, g) else "${g.title}: ссылка не найдена — откройте историю круток в игре"
-                    }.joinToString("\n")
+                        link.mapCatching { vm.graph.gacha.import(it) { s -> status = s } }
+                            .fold({ true to imported(it) }, { false to "${g.title}: ${it.message}" })
+                    }.let { r -> (if (r.any { it.first }) "" else "Ошибка: ") + r.joinToString("\n") { it.second } }
                 }
             }) { Text("Импортировать") }
             TextButton(onClick = { manual = !manual }) { Text(if (manual) "Скрыть" else "С другого ПК") }
@@ -146,7 +149,7 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 OutlinedTextField(url, { url = it }, singleLine = true, modifier = Modifier.weight(1f), placeholder = { Text("https://…") })
-                Button(enabled = !busy && url.isNotBlank(), onClick = { launch { import(url, null) } }) { Text("Импорт") }
+                Button(enabled = !busy && url.isNotBlank(), onClick = { launch { import(url) } }) { Text("Импорт") }
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
