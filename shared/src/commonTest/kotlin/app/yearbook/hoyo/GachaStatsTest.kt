@@ -39,6 +39,15 @@ class GachaStatsTest {
         assertEquals(true, url.endsWith("lang=ru"))
     }
 
+    /** ZZZ с декабря 2026: getGachaLogV3; рядом в кэше — другие ссылки с authkey (опросы), их брать нельзя. */
+    @Test
+    fun findsVersionedUrlInCache() {
+        val link = "https://public-operation-common-sg.hoyoverse.com/common/gacha_record/api/getGachaLogV3?authkey=abc%2B1&game_biz=nap_global&end_id="
+        val url = HoyoGame.findUrl("https://webstatic.hoyoverse.com/survey/index.html?authkey=zzz\u0000$link\u0000https://gs.hoyoverse.com/nap/x.js\u0000")
+        assertEquals(link, url)
+        assertEquals(HoyoGame.ZZZ, HoyoGame.ofUrl(url!!))
+    }
+
     @Test
     fun findsWuwaUrlInLog() {
         val log = "[2024] LogTemp: https://aki-gm-resources-oversea.aki-game.net/aki/gacha/index.html#/record?svr_id=abc&player_id=700&lang=en&gacha_id=4&gacha_type=6&svr_area=global&record_id=r1&resources_id=x more"

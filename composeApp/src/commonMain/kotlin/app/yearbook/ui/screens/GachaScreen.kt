@@ -55,7 +55,7 @@ private val PS_HOYO = (
     "§l=gci \"§env:USERPROFILE\\AppData\\LocalLow\" -r -include output_log.txt,Player.log -ea 0|?{§_.DirectoryName -match 'Genshin|Star Rail|Zenless|miHoYo|Cognosphere'};" +
         "§u=foreach(§f in §l){§m=[regex]::Match((gc -raw §f.FullName),'([A-Za-z]:[\\\\/][^\\r\\n:]*?_Data)[\\\\/]');if(§m.Success){" +
         "gci (Join-Path §m.Groups[1].Value 'webCaches') -r -filter data_2 -ea 0|sort LastWriteTime|%{§t=\"§env:TEMP\\yb2\";cp §_.FullName §t -force;" +
-        "[regex]::Matches([IO.File]::ReadAllText(§t),'https://[^\\s\\x00\"]+?/getGachaLog\\?[^\\s\\x00\"]+')|%{§_.Value}|?{§_ -match 'authkey='}}}};" +
+        "[regex]::Matches([IO.File]::ReadAllText(§t),'https://[^\\s\\x00\"]+?/getGachaLog\\w*\\?[^\\s\\x00\"]+')|%{§_.Value}|?{§_ -match 'authkey='}}}};" +
         "if(§u){@(§u)[-1]|scb;'OK: ссылка в буфере обмена'}else{'Не найдено: откройте историю круток в игре'}"
     ).replace('§', '$')
 
@@ -130,7 +130,10 @@ private fun ImportCard(vm: AppViewModel, onImported: () -> Unit) {
                 launch {
                     val found = vm.platform.findGachaUrls()
                     // Каждая игра — отдельно: просроченная ссылка одной не мешает остальным.
-                    if (found.isEmpty()) "Ошибка: ссылка не найдена — откройте историю круток в игре" else found.map { (g, link) -> import(link, g) }.joinToString("\n")
+                    if (found.values.all { it == null }) "Ошибка: ссылка не найдена — откройте историю круток в игре"
+                    else found.map { (g, link) ->
+                        if (link != null) import(link, g) else "${g.title}: ссылка не найдена — откройте историю круток в игре"
+                    }.joinToString("\n")
                 }
             }) { Text("Импортировать") }
             TextButton(onClick = { manual = !manual }) { Text(if (manual) "Скрыть" else "С другого ПК") }

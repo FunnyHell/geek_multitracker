@@ -24,7 +24,7 @@ foreach ($log in $logs) {
     Copy-Item -LiteralPath $cache -Destination $tmp -Force
     $blob = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($tmp))
     Remove-Item $tmp -Force
-    $urls = [regex]::Matches($blob, 'https://[^\s"''<>\x00]+?/getGachaLog\?[^\s"''<>\x00]+') | Where-Object { $_.Value -match 'authkey=' }
+    $urls = [regex]::Matches($blob, 'https://[^\s"''<>\x00]+?/getGachaLog\w*\?[^\s"''<>\x00]+') | Where-Object { $_.Value -match 'authkey=' }
     if ($urls.Count -gt 0) { $found += [pscustomobject]@{ Time = (Get-Item $cache).LastWriteTime; Url = $urls[$urls.Count - 1].Value } }
 }
 

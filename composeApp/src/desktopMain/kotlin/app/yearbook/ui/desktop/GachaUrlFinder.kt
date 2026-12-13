@@ -40,7 +40,7 @@ object GachaUrlFinder {
     }
 
     /** Свежая ссылка: игра режет лог по 20 МБ, поэтому она может лежать и в Client-backup-*.log — идём от новых к старым. */
-    fun findWuwa(steamRoots: List<File>): String? = wuwaDirs(steamRoots)
+    private fun findWuwa(dirs: List<File>): String? = dirs
         .flatMap { d -> listOf("Wuthering Waves Game/Client/Saved/Logs", "Client/Saved/Logs").map { File(d, it) } }
         .flatMap { it.listFiles().orEmpty().toList() }
         .filter { it.isFile && LOG_NAME.matches(it.name) }
@@ -49,11 +49,16 @@ object GachaUrlFinder {
             runCatching { HoyoGame.findUrl(HoyoGame.decodeWuwaLog(f.readBytes())) }.getOrNull()?.takeIf { HoyoGame.ofUrl(it) == HoyoGame.WUWA }
         }
 
-    private fun findHoyo(game: HoyoGame): String? {
+    /** Папки …_Data установленной игры HoYoverse — из её логов. */
+    private fun hoyoDirs(game: HoyoGame): List<File> {
         val localLow = File(System.getProperty("user.home"), "AppData/LocalLow")
         return game.logs.map { File(localLow, it) }.filter { it.isFile }
-            .mapNotNull { log ->
-                val data = runCatching { log.readText(Charsets.UTF_8) }.getOrNull()?.let { DATA_DIR.find(it)?.groupValues?.get(1) } ?: return@mapNotNull null
+            .mapNotNull { log -> runCatching { log.readText(Charsets.UTF_8) }.getOrNull()?.let { DATA_DIR.find(it)?.groupValues?.get(1) }?.let(::File) }
+            .filter { it.isDirectory }
+    }
+
+    private fun findHoyo(dirs: List<File>): String? =
+        dirs.mapNotNull { data ->
                 File(data, "webCaches").listFiles().orEmpty()
                     .map { File(it, "Cache/Cache_Data/data_2") }.filter { it.isFile }
                     .maxByOrNull { it.lastModified() }
@@ -71,11 +76,11 @@ object GachaUrlFinder {
                     tmp.delete()
                 }
             }
-    }
 
-    /** Ссылки всех найденных игр. */
-    fun findAll(steamRoots: List<File>): Map<HoyoGame, String> = HoyoGame.entries.mapNotNull { g ->
-        (if (g == HoyoGame.WUWA) findWuwa(steamRoots) else findHoyo(g))?.let { g to it }
+    /** Ссылки всех установленных игр; null — игра есть, но истории круток в её файлах нет. */
+    fun findAll(steamRoots: List<File>): Map<HoyoGame, String?> = HoyoGame.entries.mapNotNull { g ->
+        val dirs = if (g == HoyoGame.WUWA) wuwaDirs(steamRoots) else hoyoDirs(g)
+        if (dirs.isEmpty()) null else g to (if (g == HoyoGame.WUWA) findWuwa(dirs) else findHoyo(dirs))
     }.toMap()
 
     private const val MAX_LOGS = 12

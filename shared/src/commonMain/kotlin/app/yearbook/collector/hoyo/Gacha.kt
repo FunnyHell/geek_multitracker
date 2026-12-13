@@ -119,7 +119,8 @@ enum class HoyoGame(
 
         private val WUWA_URL = Regex("""https://aki-gm-resources[^\s"'<>\u0000]*?/aki/gacha/index\.html#/record\?[^\s"'<>\u0000]+""")
 
-        private val URL = Regex("""https://[^\s"'<>\u0000]+?/getGachaLog\?[^\s"'<>\u0000]+""")
+        /** У ZZZ адрес стал getGachaLogV3 (декабрь 2026), поэтому после getGachaLog допускается любая версия. */
+        private val URL = Regex("""https://[^\s"'<>\u0000]+?/getGachaLog\w*\?[^\s"'<>\u0000]+""")
 
         /** Последняя ссылка на историю круток в тексте (кэш браузера игры или то, что вставил пользователь). */
         fun findUrl(text: String): String? =

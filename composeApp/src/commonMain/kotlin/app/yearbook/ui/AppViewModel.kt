@@ -82,8 +82,8 @@ interface Platform {
     val hasTray: Boolean get() = false
     /** Применить настройку автозапуска (её читает демон). */
     fun applyAutostart() = Unit
-    /** ПК: ссылки на историю круток из файлов установленных игр; пусто — не найдены или платформа не умеет. */
-    suspend fun findGachaUrls(): Map<app.yearbook.collector.hoyo.HoyoGame, String> = emptyMap()
+    /** ПК: ссылки на историю круток из файлов установленных игр; null — игра есть, а ссылки нет; пусто — игр нет или платформа не умеет. */
+    suspend fun findGachaUrls(): Map<app.yearbook.collector.hoyo.HoyoGame, String?> = emptyMap()
     /** Android: доступ к медиасессиям (YouTube). null — не нужен на этой платформе. */
     val hasMediaAccess: Boolean? get() = null
     fun requestMediaAccess() = Unit

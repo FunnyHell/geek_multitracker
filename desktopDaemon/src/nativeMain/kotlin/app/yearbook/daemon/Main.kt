@@ -7,6 +7,7 @@ import app.yearbook.SystemClock
 import app.yearbook.collector.CollectorHost
 import app.yearbook.collector.HostState
 import app.yearbook.collector.process.ProcessCollector
+import app.yearbook.collector.process.SynchronizedProbe
 import app.yearbook.collector.spotify.SpotifyCollector
 import app.yearbook.db.DriverFactory
 import app.yearbook.sync.Announcement
@@ -23,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import app.yearbook.core.SecureRandom
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
@@ -77,7 +80,9 @@ fun main(args: Array<String>) {
 class Daemon(val graph: AppGraph, val host: NativeHost) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val sync = SyncCoordinator(graph, host::localIpv4)
-    private val processCollector = ProcessCollector(host.processProbe, graph.ingest, graph.sql, graph.clock::nowMs)
+    /** Снимки процессов берут сразу три задачи (игры, Spotify, YouTube) из разных потоков. */
+    private val probe = SynchronizedProbe(host.processProbe)
+    private val processCollector = ProcessCollector(probe, graph.ingest, graph.sql, graph.clock::nowMs)
     private var collectorHost: CollectorHost? = null
     private var ipc: IpcServer? = null
     private var spotifyJob: Job? = null
@@ -88,7 +93,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
 
     suspend fun start(token: String): Int {
         graph.connections.onChanged = ::reloadCollectors
-        startCollectors()
+        restartCollectors()
         if (isolatedDataDir() == null) {
             sync.startServer()
             LanDiscovery(Announcement(graph.identity.deviceId, graph.deviceName, Announcement.DEFAULT_SYNC_PORT)).also { d ->
@@ -111,8 +116,12 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
 
     /** Пересобрать коллекторы после изменения настроек или входа в сервис. */
     fun reloadCollectors() {
-        scope.launch { stopCollectors(); if (!paused) startCollectors() }
+        scope.launch { restartCollectors() }
     }
+
+    /** Перезапуски идут строго по очереди: иначе два запроса подряд оставили бы два набора коллекторов. */
+    private suspend fun restartCollectors() = collectorsLock.withLock { stopCollectors(); if (!paused) startCollectors() }
+    private val collectorsLock = Mutex()
 
     private fun startCollectors() {
         val collectors = buildList {
@@ -143,7 +152,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         youtubeJob = scope.launch(Dispatchers.IO) {
             try {
                 while (isActive) {
-                    val snap = runCatching { host.processProbe.snapshot() }.getOrNull()
+                    val snap = runCatching { probe.snapshot() }.getOrNull()
                     val browsers = snap?.processes?.filter { app.yearbook.collector.youtube.BrowserTitles.isBrowser(it.name) }?.map { it.pid }?.toSet().orEmpty()
                     // Предпочитаем окно на переднем плане, иначе любое окно браузера с YouTube (музыка в фоне).
                     val hits = snap?.windows.orEmpty().filter { it.pid in browsers }
@@ -174,7 +183,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         spotifyJob = scope.launch(Dispatchers.IO) {
             var last: String? = "\u0000"
             while (isActive) {
-                val snap = runCatching { host.processProbe.snapshot() }.getOrNull()
+                val snap = runCatching { probe.snapshot() }.getOrNull()
                 val pids = snap?.processes?.filter { it.name.equals("Spotify.exe", true) || it.name == "spotify" }?.map { it.pid }?.toSet().orEmpty()
                 val title = snap?.windows?.firstOrNull { it.pid in pids && it.title.isNotBlank() }?.title
                 if (title != last) {
@@ -202,7 +211,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
             TrayAction.SYNC -> scope.launch(Dispatchers.IO) { runCatching { sync.syncAll() } }
             TrayAction.PAUSE_TOGGLE -> {
                 paused = !paused
-                scope.launch { if (paused) stopCollectors() else startCollectors(); host.updateTray() }
+                scope.launch { restartCollectors(); host.updateTray() }
             }
             TrayAction.STOP_TIMERS -> scope.launch { graph.habits.stopAll(); host.updateTray() }
             TrayAction.QUIT -> quit()
@@ -240,7 +249,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
     }
 
     suspend fun stop() {
-        stopCollectors()
+        collectorsLock.withLock { stopCollectors() }
         processCollector.stop()
         ipc?.stop()
         sync.stopServer()

@@ -8,7 +8,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -131,6 +134,8 @@ class CollectorHost(
 
     suspend fun stop() {
         jobs.forEach { it.cancel() }
+        // Дождаться идущего сбора: иначе stop() коллектора меняет его состояние одновременно с collect().
+        withTimeoutOrNull(5.seconds) { jobs.joinAll() }
         collectors.forEach { runCatching { it.stop() } }
     }
 
@@ -146,7 +151,7 @@ class CollectorHost(
     }
 
     private fun update(id: String, f: (CollectorStatus) -> CollectorStatus) {
-        _status.value = _status.value.toMutableMap().also { it[id] = f(it.getValue(id)) }
+        _status.update { all -> all + (id to f(all.getValue(id))) }
     }
 
     companion object {
