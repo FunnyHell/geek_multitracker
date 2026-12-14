@@ -63,7 +63,9 @@ enum class TileSize(val code: Int, val title: String) {
 
 enum class OverviewTile(val title: String, val size: TileSize = TileSize.SMALL, val shown: Boolean = true) {
     TIME("Время", TileSize.FULL),
-    CATEGORIES("Занятия"),
+    CATEGORIES("Куда ушло время"),
+    /** То же, что круг, но полосами. */
+    BARS("Занятия полосами", shown = false),
     TIMELINE("По месяцам и дням", TileSize.WIDE),
     RHYTHM("Ритм недели"),
     NOW("Друзья сейчас", shown = false),

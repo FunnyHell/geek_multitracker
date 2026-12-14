@@ -66,10 +66,9 @@ object Fmt {
         ActivityCategory.OTHER -> "Другое"
     }
 
-    /** «Игры с музыкой», «Только музыка», «Игры» — см. [app.yearbook.analytics.TimeState]. */
+    /** «Только игры», «Игры с музыкой», «Музыка» — см. [app.yearbook.analytics.TimeState]. */
     fun state(s: app.yearbook.analytics.TimeState) = when {
         s.withMusic -> category(s.main) + " с музыкой"
-        s.main == ActivityCategory.MUSIC -> "Только музыка"
         s.main == ActivityCategory.GAMES -> "Только игры"
         else -> category(s.main)
     }

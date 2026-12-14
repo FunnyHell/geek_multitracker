@@ -70,6 +70,7 @@ import app.yearbook.ui.charts.RankList
 import app.yearbook.ui.charts.StackedBar
 import app.yearbook.ui.charts.StackedBarChart
 import app.yearbook.ui.charts.StateStrip
+import app.yearbook.ui.charts.TimeDonut
 import app.yearbook.ui.charts.WeekHourHeatmap
 import app.yearbook.ui.theme.CategoryColors
 import app.yearbook.ui.theme.NumberStyle
@@ -227,7 +228,7 @@ private fun rememberTileDrag(grid: LazyGridState, items: List<LayoutItem<Overvie
 private fun hasData(t: OverviewTile, d: Dashboard, vm: AppViewModel): Boolean {
     val s = d.stats
     return when (t) {
-        OverviewTile.TIME, OverviewTile.CATEGORIES, OverviewTile.TIMELINE, OverviewTile.RHYTHM -> true
+        OverviewTile.TIME, OverviewTile.CATEGORIES, OverviewTile.BARS, OverviewTile.TIMELINE, OverviewTile.RHYTHM -> true
         OverviewTile.NOW -> vm.graph.social.available
         OverviewTile.STEAM -> s.unattributedSteamMs > 0
         OverviewTile.FACTS -> d.facts.isNotEmpty()
@@ -254,10 +255,8 @@ private fun Tile(t: OverviewTile, vm: AppViewModel, d: Dashboard) {
     val s = d.stats
     when (t) {
         OverviewTile.TIME -> TimeTile(d)
-        OverviewTile.CATEGORIES -> SectionCard("Занятия") {
-            OccupationBars(s)
-            EmptyHint("Полоса — доля реального времени. Бледная часть шла одновременно: музыка звучала во время другого занятия.")
-        }
+        OverviewTile.CATEGORIES -> SectionCard(t.title) { TimeDonut(s) }
+        OverviewTile.BARS -> SectionCard(t.title) { OccupationBars(s) }
         OverviewTile.TIMELINE -> TimelineCard(d)
         OverviewTile.RHYTHM -> SectionCard("Ритм недели") {
             WeekHourHeatmap(s.heatmap, MaterialTheme.colorScheme.primary, breakdown = s.heatmapByCategory, weeks = weeksSpanned(s.byDay.keys))
@@ -293,7 +292,7 @@ private fun Tile(t: OverviewTile, vm: AppViewModel, d: Dashboard) {
     }
 }
 
-/** Реальное время и из чего оно сложилось: «только игры», «игры с музыкой», «только музыка»… */
+/** Реальное время и из чего оно сложилось. */
 @Composable
 private fun TimeTile(d: Dashboard) {
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -315,7 +314,7 @@ private fun TimelineCard(d: Dashboard) {
             val states = d.stats.byMonthState[year * 100 + m].orEmpty()
             StackedBar(
                 Fmt.monthsShort[m - 1],
-                states.toList().sortedWith(compareBy(TimeSplit.order) { it.first }).map { (st, ms) -> BarSegment(CategoryColors.of(st), ms.toFloat(), Fmt.state(st)) },
+                states.toList().sortedWith(compareBy(TimeSplit.order) { it.first }).map { (st, ms) -> BarSegment(CategoryColors.of(st.main), ms.toFloat(), Fmt.state(st), CategoryColors.hatch(st)) },
                 title = Fmt.monthKey(year * 100 + m),
             )
         }

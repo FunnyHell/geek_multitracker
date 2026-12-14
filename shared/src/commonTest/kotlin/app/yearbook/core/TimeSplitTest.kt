@@ -33,6 +33,12 @@ class TimeSplitTest {
     }
 
     @Test
+    fun musicUnderOtherActivitiesIsNotSeparated() {
+        val split = TimeSplit.split(mapOf(ANIME to listOf(Interval(0, 100)), MUSIC to listOf(Interval(50, 150))))
+        assertEquals(mapOf(TimeState(ANIME) to 100L, TimeState(MUSIC) to 50L), TimeSplit.totals(split))
+    }
+
+    @Test
     fun sumOfStatesIsRealTime() {
         val random = kotlin.random.Random(7)
         repeat(50) {
@@ -42,8 +48,7 @@ class TimeSplitTest {
             val split = TimeSplit.split(lanes)
             assertEquals(Intervals.total(lanes.values.flatten()), split.sumOf { it.interval.length })
             assertTrue(split.zipWithNext().all { (a, b) -> a.interval.end <= b.interval.start })
-            // Всё, где звучала музыка, даёт полное время музыки; у игр — так же.
-            assertEquals(Intervals.total(lanes.getValue(MUSIC)), split.filter { it.state.withMusic || it.state.main == MUSIC }.sumOf { it.interval.length })
+            assertTrue(split.none { it.state.withMusic && it.state.main != GAMES }, "музыка выделяется только у игр")
             assertEquals(Intervals.total(lanes.getValue(GAMES)), split.filter { it.state.main == GAMES }.sumOf { it.interval.length })
         }
     }

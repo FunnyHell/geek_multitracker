@@ -111,9 +111,8 @@ object SourceColors {
 }
 
 object CategoryColors {
-    /** Занятие под музыку — цвет занятия, смешанный с цветом музыки: виден и раздел, и то, что время общее. */
-    fun of(s: app.yearbook.analytics.TimeState): Color =
-        if (s.withMusic) androidx.compose.ui.graphics.lerp(of(s.main), of(ActivityCategory.MUSIC), 0.5f) else of(s.main)
+    /** Цвет второй полосы штриховки: игры с музыкой — цвет игр в полоску с цветом музыки. null — сплошная заливка. */
+    fun hatch(s: app.yearbook.analytics.TimeState): Color? = if (s.withMusic) of(ActivityCategory.MUSIC) else null
 
     fun of(c: ActivityCategory): Color = when (c) {
         ActivityCategory.GAMES -> Color(0xFF6C8EF5)

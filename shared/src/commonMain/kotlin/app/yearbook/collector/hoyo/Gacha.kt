@@ -83,15 +83,39 @@ enum class HoyoGame(
         emptyList(),
         setOf("Verina", "Encore", "Calcharo", "Lingyang", "Jianxin"),
         5,
+    ),
+
+    /**
+     * История — веб-страница внутри игры, но ссылка на неё одноразовая: игра тратит билет при открытии, повторный запрос
+     * получает invalid_ticket, а ответы на диск не попадают (проверено в декабре 2026).
+     * Крутки вносят вручную ([GachaService.addManual]), проигрыш 50/50 отмечает сам пользователь.
+     */
+    SILVER_PALACE(
+        "Silver Palace",
+        listOf("" to Banner.CHARACTER, "" to Banner.WEAPON, "" to Banner.STANDARD, "" to Banner.NOVICE),
+        "",
+        emptyList(),
+        emptySet(),
+        5,
     );
+
+    /** Автоматического импорта нет, только ручной ввод. */
+    val manual: Boolean get() = this == SILVER_PALACE
+
+    /** Название баннера; у Silver Palace вместо оружия «мотивы». */
+    fun bannerTitle(banner: Banner): String = if (this == SILVER_PALACE && banner == Banner.WEAPON) "Мотивы (ивент)" else banner.title
 
     /** Валюта одной крутки (для оценки потраченного). */
     val currency: String get() = when (this) {
-        GENSHIN -> "камней истока"; STAR_RAIL -> "звёздного нефрита"; ZZZ -> "полихрома"; WUWA -> "астритов"
+        GENSHIN -> "камней истока"; STAR_RAIL -> "звёздного нефрита"; ZZZ -> "полихрома"; WUWA -> "астритов"; SILVER_PALACE -> "кристаллов реактора"
     }
 
-    /** Жёсткий гарант: у Wuthering Waves — 80 на всех баннерах, кроме баннера новичка. */
-    fun hardPity(banner: Banner): Int = if (this == WUWA && banner != Banner.NOVICE) 80 else banner.hardPity
+    /** Жёсткий гарант: у Wuthering Waves — 80 на всех баннерах, кроме баннера новичка; у Silver Palace ещё и 100 у персонажей. */
+    fun hardPity(banner: Banner): Int = when {
+        this == SILVER_PALACE && banner == Banner.CHARACTER -> 100
+        (this == WUWA || this == SILVER_PALACE) && banner != Banner.NOVICE -> 80
+        else -> banner.hardPity
+    }
 
     companion object {
         /**
@@ -263,6 +287,41 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
         return ImportResult(game, player, added)
     }
 
+    /**
+     * Внести [count] круток вручную. [five] — кто выпал на последней из них, null — пятёрок не было;
+     * [lost] — выпал не тот, ради кого крутили (проигрыш 50/50).
+     */
+    fun addManual(game: HoyoGame, banner: Banner, count: Int, five: String?, lost: Boolean, now: Long) {
+        require(game.manual && count in 1..MANUAL_MAX)
+        // Порядок круток — по pull_id: время ввода и номер внутри него. Время двигаем вперёд, если ввели дважды за миг.
+        val last = sql.query("SELECT MAX(pulled_at) FROM gacha_pull WHERE game = ?", listOf(game.name)) { it.long(0) }.firstOrNull() ?: 0L
+        val at = maxOf(now, last + 1)
+        writer.write {
+            for (n in 1..count) {
+                val top = n == count && five != null
+                upsert(
+                    "gacha_pull",
+                    mapOf(
+                        "id" to Ids.v7(at), "game" to game.name, "uid" to "", "pull_id" to "$at${n.toString().padStart(4, '0')}",
+                        "banner_type" to banner.name, "item_name" to if (top) five!! else "", "item_type" to if (top && lost) LOST else "",
+                        "rarity" to if (top) 5L else 3L, "pulled_at" to at,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Отменить последний ручной ввод на этом баннере. */
+    fun undoManual(game: HoyoGame, banner: Banner) {
+        require(game.manual)
+        val ids = sql.query(
+            "SELECT id FROM gacha_pull WHERE game = ?1 AND banner_type = ?2 AND is_deleted = 0 AND pulled_at = " +
+                "(SELECT MAX(pulled_at) FROM gacha_pull WHERE game = ?1 AND banner_type = ?2 AND is_deleted = 0)",
+            listOf(game.name, banner.name),
+        ) { it.string(0)!! }
+        if (ids.isNotEmpty()) writer.write { ids.forEach { softDelete("gacha_pull", it) } }
+    }
+
     /** У ZZZ S=4, A=3, B=2 — приводим к привычным 5/4/3. */
     private fun rarity(game: HoyoGame, rank: Int) = if (game == HoyoGame.ZZZ) rank + 1 else rank
 
@@ -296,6 +355,12 @@ class GachaService(private val http: HttpClient, private val sql: SqlPort, priva
 
     fun stats(game: HoyoGame): List<BannerStats> = pulls(game).groupBy { it.banner }.map { (banner, list) -> GachaStats.compute(game, banner, list) }
         .sortedBy { it.banner.ordinal }
+
+    companion object {
+        /** Отметка в item_type у внесённой вручную пятёрки: проигрыш 50/50. */
+        const val LOST = "LOST"
+        const val MANUAL_MAX = 1000
+    }
 }
 
 object GachaStats {
@@ -311,7 +376,7 @@ object GachaStats {
             pity++; pity4++
             if (p.rarity >= 4) pity4 = 0
             if (p.rarity >= 5) {
-                val isStandard = p.name in game.standard5
+                val isStandard = p.name in game.standard5 || p.type == GachaService.LOST
                 val counts = banner == Banner.CHARACTER
                 val lostIt = if (counts && !guaranteed) isStandard else null
                 if (lostIt == true) lost++ else if (lostIt == false) won++

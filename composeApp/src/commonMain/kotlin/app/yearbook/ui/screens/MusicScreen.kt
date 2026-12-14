@@ -44,7 +44,6 @@ import app.yearbook.analytics.ActivityFilter
 import app.yearbook.analytics.MusicLibrary
 import app.yearbook.analytics.PeriodStats
 import app.yearbook.analytics.Ranked
-import app.yearbook.analytics.TimeSplit
 import app.yearbook.core.Calendar
 import app.yearbook.domain.ActivityCategory
 import app.yearbook.domain.GenreDomain
@@ -147,9 +146,9 @@ private fun Summary(s: PeriodStats, all: PeriodStats, filter: ActivityFilter) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (filter.isEmpty) {
-            val background = s.byState.filterKeys { it.withMusic }.toList().sortedWith(compareBy(TimeSplit.order) { it.first })
-            if (background.isNotEmpty()) Text(
-                "Фоном — " + background.joinToString(" · ") { (st, ms) -> "${Fmt.category(st.main)} ${Fmt.hours(ms)}" },
+            val games = s.byState.filterKeys { it.withMusic }.values.sum()
+            if (games > 0) Text(
+                "Из них во время игр — ${Fmt.hours(games)}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

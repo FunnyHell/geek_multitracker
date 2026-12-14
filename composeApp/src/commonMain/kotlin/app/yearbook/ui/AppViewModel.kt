@@ -1,5 +1,7 @@
 package app.yearbook.ui
 
+import app.yearbook.collector.hoyo.Banner
+import app.yearbook.collector.hoyo.HoyoGame
 import app.yearbook.account.ConnectionSync
 import app.yearbook.collector.AuthProblem
 import androidx.lifecycle.ViewModel
@@ -85,7 +87,7 @@ interface Platform {
     /** Применить настройку автозапуска (её читает демон). */
     fun applyAutostart() = Unit
     /** ПК: ссылки на историю круток из файлов установленных игр; ошибка — игра есть, а ссылки нет; пусто — игр нет или платформа не умеет. */
-    suspend fun findGachaUrls(): Map<app.yearbook.collector.hoyo.HoyoGame, Result<String>> = emptyMap()
+    suspend fun findGachaUrls(): Map<HoyoGame, Result<String>> = emptyMap()
     /** Android: доступ к медиасессиям (YouTube). null — не нужен на этой платформе. */
     val hasMediaAccess: Boolean? get() = null
     fun requestMediaAccess() = Unit
@@ -686,6 +688,10 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     // ---------- Отслеживаемые приложения (Android: UsageStats, ПК: процессы) ----------
 
     val appAssignments = MutableStateFlow<Map<String, AppAssignment>>(emptyMap())
+
+    /** Крутки, внесённые вручную (игры, которые не отдают историю). */
+    fun addPulls(game: HoyoGame, banner: Banner, count: Int, five: String?, lost: Boolean) = io { graph.gacha.addManual(game, banner, count, five, lost, graph.clock.nowMs()) }
+    fun undoPulls(game: HoyoGame, banner: Banner) = io { graph.gacha.undoManual(game, banner) }
 
     /** Названия отслеживаемых приложений: программу могли удалить или не найти, а отвязать её нужно уметь. */
     val trackedLabels = MutableStateFlow<Map<String, String>>(emptyMap())

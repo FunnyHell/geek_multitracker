@@ -33,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.yearbook.collector.hoyo.Banner
 import app.yearbook.collector.hoyo.BannerStats
+import app.yearbook.collector.hoyo.GachaService
 import app.yearbook.collector.hoyo.HoyoGame
 import app.yearbook.collector.hoyo.HoyoLab
 import app.yearbook.collector.hoyo.HoyoRecord
@@ -81,16 +83,18 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
     var stats by remember { mutableStateOf<List<BannerStats>>(emptyList()) }
     LaunchedEffect(version) {
         games = withContext(Dispatchers.Default) { vm.graph.gacha.games() }
-        if (game == null || game !in games) game = games.firstOrNull()
+        if (game == null || (game !in games && game?.manual != true)) game = games.firstOrNull()
     }
     LaunchedEffect(game, version) { stats = game?.let { g -> withContext(Dispatchers.Default) { vm.graph.gacha.stats(g) } }.orEmpty() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ImportCard(vm)
-        if (games.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            games.forEach { g -> FilterChip(g == game, { game = g }, label = { Text(g.title) }) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Игры с ручным вводом видны и пустыми: иначе первую крутку внести негде.
+            (games + HoyoGame.entries.filter { it.manual && it !in games }).forEach { g -> FilterChip(g == game, { game = g }, label = { Text(g.title) }) }
         }
         val g = game
+        if (g?.manual == true) ManualCard(vm, g)
         if (g != null) {
             val total = stats.sumOf { it.total }
             Column {
@@ -108,7 +112,7 @@ fun GachaScreen(vm: AppViewModel, width: WidthClass) {
                 }
             }
         }
-        if (games.any { it != HoyoGame.WUWA } || vm.graph.hoyolab.configured) HoyoLabCard(vm)
+        if (games.any { it != HoyoGame.WUWA && !it.manual } || vm.graph.hoyolab.configured) HoyoLabCard(vm)
     }
 }
 
@@ -158,15 +162,48 @@ private fun ImportCard(vm: AppViewModel) {
     }
 }
 
+/** Ручной ввод: сколько круток сделано и кто выпал на последней. */
+@Composable
+private fun ManualCard(vm: AppViewModel, game: HoyoGame) {
+    var banner by rememberSaveable(game) { mutableStateOf(Banner.CHARACTER) }
+    var count by rememberSaveable(game) { mutableStateOf("10") }
+    var five by rememberSaveable(game) { mutableStateOf("") }
+    var lost by rememberSaveable(game) { mutableStateOf(false) }
+    var status by remember(game) { mutableStateOf<String?>(null) }
+    val n = count.toIntOrNull()?.takeIf { it in 1..GachaService.MANUAL_MAX }
+    SectionCard("Внести крутки") {
+        EmptyHint("Ссылка на историю ${game.title} одноразовая, её тратит сама игра, поэтому крутки вносятся вручную. Если выпало 5★, считайте крутки до неё включительно, остаток десятки внесите отдельно.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            game.banners.forEach { (_, b) -> FilterChip(b == banner, { banner = b }, label = { Text(game.bannerTitle(b)) }) }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedTextField(count, { v -> count = v.filter(Char::isDigit).take(4) }, label = { Text("Круток") }, singleLine = true, isError = n == null, modifier = Modifier.width(120.dp))
+            OutlinedTextField(five, { five = it }, label = { Text("5★ на последней, если выпала") }, singleLine = true, modifier = Modifier.widthIn(max = 320.dp))
+        }
+        if (banner == Banner.CHARACTER && five.isNotBlank()) FilterChip(lost, { lost = !lost }, label = { Text("Не тот персонаж: 50/50 проигран") })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = n != null, onClick = {
+                val (b, c, f) = Triple(banner, n!!, five.trim().ifEmpty { null })
+                val l = lost && f != null && b == Banner.CHARACTER
+                vm.addPulls(game, b, c, f, l)
+                status = "Добавлено: ${Fmt.plural(c.toLong(), "крутка", "крутки", "круток")}" + (f?.let { ", 5★ $it" } ?: "")
+                five = ""; lost = false
+            }) { Text("Добавить") }
+            TextButton(onClick = { val b = banner; vm.undoPulls(game, b); status = "Последний ввод на этом баннере отменён" }) { Text("Отменить последний ввод") }
+        }
+        StatusMessage(status)
+    }
+}
+
 @Composable
 private fun BannerCard(vm: AppViewModel, game: HoyoGame, s: BannerStats) {
-    SectionCard(s.banner.title) {
+    SectionCard(game.bannerTitle(s.banner)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
                 Text("${s.pity}", style = MaterialTheme.typography.headlineMedium, color = Gold)
                 Text("пити из ${game.hardPity(s.banner)}", style = MaterialTheme.typography.bodySmall)
             }
-            Column {
+            if (!game.manual) Column {
                 Text("${s.pity4}", style = MaterialTheme.typography.headlineMedium, color = Purple)
                 Text("до 4★ (из 10)", style = MaterialTheme.typography.bodySmall)
             }
@@ -180,7 +217,7 @@ private fun BannerCard(vm: AppViewModel, game: HoyoGame, s: BannerStats) {
             listOfNotNull(
                 "${if (game == HoyoGame.ZZZ) "S" else "5★"} получено" to "${s.fiveStars.size}",
                 s.averagePity?.let { "Средний пити" to "${(it * 10).toInt() / 10.0}" },
-                "${if (game == HoyoGame.ZZZ) "A" else "4★"} получено" to "${s.fourStars}",
+                ("${if (game == HoyoGame.ZZZ) "A" else "4★"} получено" to "${s.fourStars}").takeIf { !game.manual },
                 (s.won5050 + s.lost5050).takeIf { it > 0 }?.let {
                     "50/50" to "выиграно ${s.won5050} из $it (${s.won5050 * 100 / it}%)"
                 },

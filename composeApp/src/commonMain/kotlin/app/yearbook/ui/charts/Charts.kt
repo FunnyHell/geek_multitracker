@@ -40,12 +40,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yearbook.analytics.Ranked
@@ -97,17 +100,24 @@ class ChartSelection<T> {
 }
 
 /** Строка легенды «■ название ··· значение». */
+/** Заливка: сплошная или, если есть [hatch], в косую полоску из двух цветов. */
+fun Density.fill(color: Color, hatch: Color?): Brush = if (hatch == null) SolidColor(color) else Brush.linearGradient(
+    0f to color, 0.6f to color, 0.6f to hatch, 1f to hatch,
+    start = Offset.Zero, end = Offset(4.dp.toPx(), 4.dp.toPx()), tileMode = TileMode.Repeated,
+)
+
 @Composable
-fun LegendRow(color: Color, name: String, value: String) {
+fun LegendRow(color: Color, name: String, value: String, hatch: Color? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(LocalDensity.current.fill(color, hatch)))
         Spacer(Modifier.width(8.dp))
         Text(name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-data class BarSegment(val color: Color, val value: Float, val name: String = "")
+/** [hatch] — второй цвет, если сегмент в полоску. */
+data class BarSegment(val color: Color, val value: Float, val name: String = "", val hatch: Color? = null)
 /** [title] — полная подпись для подсказки (например «Июль 2026»), [label] — короткая под столбцом. */
 data class StackedBar(val label: String, val segments: List<BarSegment>, val title: String = label)
 
@@ -146,7 +156,7 @@ fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, heigh
             val dim = selected != null && selected != i
             bar.segments.forEach { s ->
                 val h = chartH * (s.value / maxValue) * reveal
-                if (h > 0.5f) drawRoundRect(if (dim) s.color.copy(alpha = 0.35f) else s.color, Offset(x, top - h), Size(barW, h), CornerRadius(3.dp.toPx()))
+                if (h > 0.5f) drawRoundRect(fill(s.color, s.hatch), Offset(x, top - h), Size(barW, h), CornerRadius(3.dp.toPx()), alpha = if (dim) 0.35f else 1f)
                 top -= h
             }
             if (bars.size <= 14 || i % 2 == 0) {
@@ -164,7 +174,7 @@ fun StackedBarChart(bars: List<StackedBar>, modifier: Modifier = Modifier, heigh
             val total = bar.segments.sumOf { it.value.toDouble() }.toFloat()
             Text("${bar.title} · ${if (total > 0f) format(total) else "ничего не отмечено"}", style = MaterialTheme.typography.labelLarge)
             if (bar.segments.size > 1 || bar.segments.firstOrNull()?.name?.isNotEmpty() == true) {
-                bar.segments.filter { it.value > 0f }.sortedByDescending { it.value }.forEach { LegendRow(it.color, it.name, format(it.value)) }
+                bar.segments.filter { it.value > 0f }.sortedByDescending { it.value }.forEach { LegendRow(it.color, it.name, format(it.value), it.hatch) }
             }
         }
     }
@@ -270,7 +280,7 @@ fun WeekHourHeatmap(
 }
 
 /** [detail] — значение для подсказки при наведении (например «12 ч 30 мин»). */
-data class Slice(val label: String, val color: Color, val value: Float, val detail: String = "")
+data class Slice(val label: String, val color: Color, val value: Float, val detail: String = "", val hatch: Color? = null)
 
 /** Кольцевая диаграмма долей с легендой. */
 @Composable
@@ -305,9 +315,11 @@ fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: M
                 for (s in slices) {
                     val sweep = 360f * s.value / total * reveal
                     val i = slices.indexOf(s)
-                    val c = if (selected != null && selected != i) s.color.copy(alpha = 0.35f) else s.color
                     val w = if (selected == i) stroke * 1.15f else stroke
-                    if (sweep > 0.5f) drawArc(c, start, sweep - 1.2f, false, Offset(inset, inset), arcSize, style = Stroke(w, cap = StrokeCap.Butt))
+                    if (sweep > 0.5f) drawArc(
+                        fill(s.color, s.hatch), start, sweep - 1.2f, false, Offset(inset, inset), arcSize,
+                        alpha = if (selected != null && selected != i) 0.35f else 1f, style = Stroke(w, cap = StrokeCap.Butt),
+                    )
                     start += sweep
                 }
             }
@@ -322,9 +334,9 @@ fun DonutChart(slices: List<Slice>, center: String, caption: String, modifier: M
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             slices.take(7).forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.hoverTap(slices, { p -> sel.hovered = if (p != null) i else null }, { sel.tap(i) })) {
-                    Canvas(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))) { drawRect(s.color) }
+                    Canvas(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))) { drawRect(fill(s.color, s.hatch)) }
                     Spacer(Modifier.width(8.dp))
-                    Text("${s.label} · ${(s.value / total * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    Text("${s.label} · ${Fmt.percent(s.value.toLong(), total.toLong())}", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

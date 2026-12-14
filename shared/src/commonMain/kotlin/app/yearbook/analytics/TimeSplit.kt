@@ -4,8 +4,8 @@ import app.yearbook.core.Calendar
 import app.yearbook.domain.ActivityCategory
 
 /**
- * Одно состояние времени: главное занятие и звучала ли при нём музыка.
- * «Только игры», «Игры с музыкой» и «Только музыка» — три разных состояния; в сумме состояния дают реальное время.
+ * Одно состояние времени: главное занятие, а для игр — ещё и звучала ли музыка. У остальных занятий музыка на фоне
+ * не выделяется: это время самого занятия. В сумме состояния дают реальное время.
  */
 data class TimeState(val main: ActivityCategory, val withMusic: Boolean = false)
 
@@ -46,7 +46,7 @@ object TimeSplit {
                 if (main == null) { main = category; offset = now.offsetMin }
             }
             val m = main ?: continue
-            val state = TimeState(m, music && m != ActivityCategory.MUSIC)
+            val state = TimeState(m, music && m == ActivityCategory.GAMES)
             val last = result.lastOrNull()
             if (last != null && last.state == state && last.interval.end == start) {
                 result[result.size - 1] = StateInterval(state, last.interval.copy(end = end))

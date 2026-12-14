@@ -21,10 +21,12 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Разделы — `enum Destination` в `ui/App.kt`. Порядок и видимость разделов, нижняя панель телефона и плитки обзора — `ui/Layout.kt`
   (`LayoutItem`, хранится в настройках устройства `ui.*`; неизвестные и новые пункты `decode` переживает). Меню и аватар — `ui/Shell.kt`.
   Профиль (аккаунт, вход) — `ProfileScreen`: внизу слева, на телефоне вверху справа; в настройках его нет.
-- Время без удвоения — `analytics/TimeSplit.kt` (`TimeState`: занятие с музыкой или без, сумма состояний = реальное время).
+- Время без удвоения — `analytics/TimeSplit.kt` (`TimeState`: сумма состояний = реальное время;
+  музыка выделяется только у игр, на графиках — штриховкой `CategoryColors.hatch`, у остальных занятий фоновая музыка не считается).
   Категории по отдельности (`totalsByCategory`) пересекаются, складывать их нельзя.
 - Фильтр по жанру и источнику — `ActivityData.narrow(ActivityFilter)` (`analytics/Narrow.kt`), в интерфейсе `rememberNarrowed` и `ui/Filters.kt`.
   Страница жанра — `Entity.Genre`. Жанры артистов даёт `MusicGenreCollector` (MusicBrainz, Deezer), не Spotify.
+- Крутки — `collector/hoyo/Gacha.kt`. Silver Palace вводится вручную (`HoyoGame.manual`): ссылка на историю одноразовая, её тратит сама игра.
 - Статус игры — `GameStatus`, лежит в `user_rating` с видом `GAME_STATUS`.
 - Страницы сущностей (игра, артист, друг, поиск…) — `sealed interface Entity` в `ui/Navigation.kt`,
   маршрутизация в `ui/screens/EntityPages.kt` через `EntityScaffold`. Открыть: `vm.nav.open(Entity.X(...))`.
