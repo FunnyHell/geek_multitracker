@@ -37,7 +37,7 @@ class ProfileRefs(private val sql: SqlPort) {
     fun ref(kind: RefKind, id: String): String? = runCatching {
         when (kind) {
             RefKind.GAME -> sql.queryOne("SELECT steam_app_id FROM game WHERE id = ?", listOf(id)) { it.long(0) }?.let { "steam:$it" } ?: "game:$id"
-            RefKind.ARTIST -> sql.queryOne("SELECT spotify_id FROM artist WHERE id = ?", listOf(id)) { it.string(0) }?.let { "spotify:$it" }
+            RefKind.ARTIST -> sql.queryOne("SELECT spotify_id FROM artist WHERE id = ?", listOf(id)) { it.string(0) }?.takeIf { !it.startsWith(app.yearbook.collector.youtube.YtMusicMatcher.DEEZER) }?.let { "spotify:$it" }
             RefKind.MEDIA -> sql.queryOne("SELECT kind, mal_id FROM mal_media WHERE id = ?", listOf(id)) { "mal:${it.string(0)}:${it.long(1)}" }
             RefKind.WATCH -> sql.queryOne("SELECT kind, tmdb_id FROM watch_item WHERE id = ?", listOf(id)) { "tmdb:${it.string(0)}:${it.long(1)}" }
         }

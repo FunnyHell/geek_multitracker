@@ -22,6 +22,8 @@ class PlayRow(
     val playId: String, val trackId: String, val trackName: String, val albumId: String?, val albumName: String?,
     val albumImage: String?, val contextId: String?, val contextName: String?, val contextType: String?,
     val interval: Interval,
+    /** Откуда прослушивание: SPOTIFY или YTM (YouTube Music). */
+    val service: String = "SPOTIFY",
 )
 
 class TrackArtist(val trackId: String, val artistId: String, val artistName: String, val imageUrl: String?)
@@ -110,18 +112,18 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
         val plays = sql.query(
             """
             SELECT p.id, t.id, t.name, al.id, al.name, al.image_url, c.id, c.name, c.type,
-                   p.started_at, p.started_at + p.ms_played, p.utc_offset_min
-            FROM spotify_play p
+                   p.started_at, p.started_at + p.ms_played, p.utc_offset_min, p.service
+            FROM music_play p
             JOIN track t ON t.id = p.track_id
             LEFT JOIN album al ON al.id = t.album_id
             LEFT JOIN playback_context c ON c.id = p.context_id
-            WHERE p.is_deleted = 0 AND p.started_at >= ? AND p.started_at < ?
+            WHERE p.started_at >= ? AND p.started_at < ?
             """.trimIndent(),
             listOf(period.start, period.end),
         ) {
             PlayRow(
                 it.string(0)!!, it.string(1)!!, it.string(2)!!, it.string(3), it.string(4), it.string(5),
-                it.string(6), it.string(7), it.string(8), Interval(it.long(9)!!, it.long(10)!!, it.long(11)!!.toInt()),
+                it.string(6), it.string(7), it.string(8), Interval(it.long(9)!!, it.long(10)!!, it.long(11)!!.toInt()), it.string(12)!!,
             )
         }
 
@@ -129,7 +131,7 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
             """
             SELECT ta.track_id, a.id, a.name, a.image_url FROM track_artist ta JOIN artist a ON a.id = ta.artist_id
             WHERE ta.is_deleted = 0 AND ta.track_id IN (
-                SELECT track_id FROM spotify_play WHERE is_deleted = 0 AND started_at >= ? AND started_at < ?)
+                SELECT track_id FROM music_play WHERE started_at >= ? AND started_at < ?)
             ORDER BY ta.track_id, ta.position
             """.trimIndent(),
             listOf(period.start, period.end),
@@ -188,10 +190,13 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
         }
 
         // Длительность YouTube известна не всегда: без неё считаем 4 минуты (средний ролик/трек).
+        // Распознанное из YouTube Music уже в plays; отмеченное «не музыка» — обычное видео.
         val videos = sql.query(
             """
-            SELECT source, title, channel, watched_at, COALESCE(duration_sec, 240), utc_offset_min FROM yt_watch
-            WHERE is_deleted = 0 AND watched_at >= ? AND watched_at < ?
+            SELECT CASE WHEN m.state = 'IGNORED' THEN 'YT' ELSE w.source END, w.title, w.channel, w.watched_at, COALESCE(w.duration_sec, 240), w.utc_offset_min
+            FROM yt_watch w
+            LEFT JOIN yt_match m ON w.source = 'YTM' AND m.title = w.title AND m.channel = COALESCE(w.channel, '') AND m.is_deleted = 0
+            WHERE w.is_deleted = 0 AND w.watched_at >= ? AND w.watched_at < ? AND w.id NOT IN (SELECT id FROM music_play WHERE service = 'YTM')
             """.trimIndent(),
             listOf(period.start, period.end),
         ) {

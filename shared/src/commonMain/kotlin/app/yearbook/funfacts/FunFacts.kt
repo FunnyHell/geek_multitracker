@@ -110,7 +110,7 @@ object Metrics {
         put("music.hours", (stats.musicTotalMs + stats.ytmMs) / H)
         put("watch.hours", stats.watchedMs / H)
         put("video.hours", stats.videoMs / H)
-        put("music.plays", stats.playCount.toDouble())
+        put("music.plays", (stats.playCount + stats.ytmPlays).toDouble())
         put("music.artists", stats.topArtists.size.toDouble())
         put("anime.episodes", stats.animeEpisodes.toDouble())
         put("anime.hours", stats.animeEstimatedMs / H)

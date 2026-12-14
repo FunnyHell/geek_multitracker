@@ -30,7 +30,7 @@ data class LocalAlbum(
     val artists: List<Pair<String, String>>, val tracks: List<Ranked>, val isrc: String? = null,
 )
 
-private const val PLAYS = "spotify_play p WHERE p.is_deleted = 0"
+private const val PLAYS = "music_play p WHERE 1 = 1"
 
 suspend fun AppViewModel.localTrack(id: String): LocalTrack? = withContext(Dispatchers.Default) {
     val artists = graph.sql.query(
@@ -59,19 +59,19 @@ suspend fun AppViewModel.localArtist(id: String): LocalArtist? = withContext(Dis
     ) { it.string(0)!! }
     val top = graph.sql.query(
         """
-        SELECT t.id, t.name, al.image_url, SUM(p.ms_played), COUNT(*) FROM spotify_play p
+        SELECT t.id, t.name, al.image_url, SUM(p.ms_played), COUNT(*) FROM music_play p
         JOIN track t ON t.id = p.track_id JOIN track_artist ta ON ta.track_id = t.id AND ta.artist_id = ? AND ta.is_deleted = 0
         LEFT JOIN album al ON al.id = t.album_id
-        WHERE p.is_deleted = 0 GROUP BY t.id ORDER BY COUNT(*) DESC LIMIT 15
+        GROUP BY t.id ORDER BY COUNT(*) DESC LIMIT 15
         """.trimIndent(),
         listOf(id),
     ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3) ?: 0, (it.long(4) ?: 0).toInt()) }
     val albums = graph.sql.query(
         """
-        SELECT al.id, al.name, al.image_url, SUM(p.ms_played), COUNT(*) FROM spotify_play p
+        SELECT al.id, al.name, al.image_url, SUM(p.ms_played), COUNT(*) FROM music_play p
         JOIN track t ON t.id = p.track_id JOIN track_artist ta ON ta.track_id = t.id AND ta.artist_id = ? AND ta.is_deleted = 0
         JOIN album al ON al.id = t.album_id
-        WHERE p.is_deleted = 0 GROUP BY al.id ORDER BY COUNT(*) DESC LIMIT 12
+        GROUP BY al.id ORDER BY COUNT(*) DESC LIMIT 12
         """.trimIndent(),
         listOf(id),
     ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3) ?: 0, (it.long(4) ?: 0).toInt()) }
@@ -90,7 +90,7 @@ suspend fun AppViewModel.localArtist(id: String): LocalArtist? = withContext(Dis
         """
         SELECT t.isrc FROM track_artist ta JOIN track t ON t.id = ta.track_id
         WHERE ta.artist_id = ? AND ta.is_deleted = 0 AND t.isrc IS NOT NULL
-        ORDER BY ta.position = 0 DESC, (SELECT COUNT(*) FROM spotify_play p WHERE p.track_id = t.id AND p.is_deleted = 0) DESC LIMIT 4
+        ORDER BY ta.position = 0 DESC, (SELECT COUNT(*) FROM music_play p WHERE p.track_id = t.id) DESC LIMIT 4
         """.trimIndent(),
         listOf(id),
     ) { it.string(0)!! }
@@ -109,9 +109,9 @@ suspend fun AppViewModel.localArtist(id: String): LocalArtist? = withContext(Dis
     graph.sql.queryOne(
         """
         SELECT a.name, a.image_url, a.spotify_id,
-               (SELECT COUNT(*) FROM spotify_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id WHERE p.is_deleted = 0),
-               (SELECT COALESCE(SUM(p.ms_played), 0) FROM spotify_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id WHERE p.is_deleted = 0),
-               (SELECT MIN(p.started_at) FROM spotify_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id WHERE p.is_deleted = 0)
+               (SELECT COUNT(*) FROM music_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id AND ta.is_deleted = 0),
+               (SELECT COALESCE(SUM(p.ms_played), 0) FROM music_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id AND ta.is_deleted = 0),
+               (SELECT MIN(p.started_at) FROM music_play p JOIN track_artist ta ON ta.track_id = p.track_id AND ta.artist_id = a.id AND ta.is_deleted = 0)
         FROM artist a WHERE a.id = ?
         """.trimIndent(),
         listOf(id),
@@ -131,7 +131,7 @@ suspend fun AppViewModel.localAlbum(id: String): LocalAlbum? = withContext(Dispa
     val tracks = graph.sql.query(
         """
         SELECT t.id, t.name, NULL, COALESCE(SUM(p.ms_played), 0), COUNT(p.id) FROM track t
-        LEFT JOIN spotify_play p ON p.track_id = t.id AND p.is_deleted = 0
+        LEFT JOIN music_play p ON p.track_id = t.id
         WHERE t.album_id = ? AND t.is_deleted = 0 GROUP BY t.id ORDER BY COUNT(p.id) DESC
         """.trimIndent(),
         listOf(id),
@@ -158,6 +158,12 @@ fun listenLinks(query: String, spotifyUrl: String?, deezerUrl: String?): List<Pa
         deezerUrl?.let { "Deezer" to it },
     )
 }
+
+/** Страница в Spotify; у треков, известных только по YouTube Music, — поиск в нём. */
+fun spotifyUrl(type: String, spotifyId: String, query: String): String =
+    if (realSpotifyId(spotifyId) != null) "https://open.spotify.com/$type/$spotifyId" else "https://open.spotify.com/search/${Fmt.urlEncode(query)}"
+
+fun realSpotifyId(id: String): String? = id.takeIf { !it.startsWith(app.yearbook.collector.youtube.YtMusicMatcher.DEEZER) }
 
 fun youtubeSearch(query: String): String =
     "https://www.youtube.com/results?search_query=" + Fmt.urlEncode(query)

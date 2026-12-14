@@ -67,6 +67,8 @@ import app.yearbook.ui.WidthClass
 import app.yearbook.ui.artistIdByName
 import app.yearbook.ui.charts.RankList
 import app.yearbook.ui.listenLinks
+import app.yearbook.ui.realSpotifyId
+import app.yearbook.ui.spotifyUrl
 import app.yearbook.ui.localAlbum
 import app.yearbook.ui.localArtist
 import app.yearbook.ui.localTrack
@@ -156,7 +158,7 @@ fun TrackPage(vm: AppViewModel, id: String, width: WidthClass) {
                 t.albumId?.let { aid -> TextButton(onClick = { vm.nav.open(Entity.Album(aid)) }) { Text("Открыть альбом →") } }
             }
             val query = "${t.artists.firstOrNull()?.second.orEmpty()} ${t.name}"
-            ListenButtons(vm, listenLinks(query, "https://open.spotify.com/track/${t.spotifyId}", info?.deezerUrl), youtubeSearch("$query official video"))
+            ListenButtons(vm, listenLinks(query, spotifyUrl("track", t.spotifyId, query), info?.deezerUrl), youtubeSearch("$query official video"))
             SectionCard("Мои прослушивания") {
                 Facts(
                     listOfNotNull(
@@ -167,6 +169,7 @@ fun TrackPage(vm: AppViewModel, id: String, width: WidthClass) {
                     ),
                 )
             }
+            YtTitlesCard(vm, id, version)
             LyricsCard(vm, "${t.artists.firstOrNull()?.second}|${t.name}", lyrics, loaded)
         }
     }
@@ -234,7 +237,7 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
     LaunchedEffect(id) {
         val a = vm.localArtist(id) ?: return@LaunchedEffect
         local = a
-        runCatching { vm.graph.music.artist(a.name, a.spotifyId, a.isrcs) }.onSuccess { info = it }.onFailure { error = it.message }
+        runCatching { vm.graph.music.artist(a.name, realSpotifyId(a.spotifyId), a.isrcs) }.onSuccess { info = it }.onFailure { error = it.message }
     }
     val color = CategoryColors.of(ActivityCategory.MUSIC)
     EntityScaffold(vm, "Исполнитель") {
@@ -258,7 +261,7 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
                 val genres = (i?.genres?.map { it.first } ?: emptyList()).ifEmpty { a.genres }
                 if (genres.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { genres.forEach { AssistChip(onClick = {}, label = { Text(it) }) } }
             }
-            ListenButtons(vm, listenLinks(a.name, "https://open.spotify.com/artist/${a.spotifyId}", i?.deezerUrl), youtubeSearch("${a.name} official music video"))
+            ListenButtons(vm, listenLinks(a.name, spotifyUrl("artist", a.spotifyId, a.name), i?.deezerUrl), youtubeSearch("${a.name} official music video"))
             if (i == null && error == null) Loading()
             error?.let { EmptyHint("Каталоги недоступны: $it") }
             i?.summary?.let { s ->
@@ -370,7 +373,7 @@ fun AlbumPage(vm: AppViewModel, id: String, width: WidthClass) {
                     ),
                 )
             }
-            ListenButtons(vm, listenLinks("${a.artists.firstOrNull()?.second.orEmpty()} ${a.name}", "https://open.spotify.com/album/${a.spotifyId}", i?.url), null)
+            ListenButtons(vm, listenLinks("${a.artists.firstOrNull()?.second.orEmpty()} ${a.name}", spotifyUrl("album", a.spotifyId, "${a.artists.firstOrNull()?.second.orEmpty()} ${a.name}"), i?.url), null)
             if (a.tracks.any { it.count > 0 }) SectionCard("Что я слушал") {
                 RankList(a.tracks.filter { it.count > 0 }, color, onOpen = { vm.nav.open(Entity.Track(it.id)) }) { Fmt.plural(it.count.toLong(), "раз", "раза", "раз") }
             }

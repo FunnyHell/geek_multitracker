@@ -1,0 +1,27 @@
+-- v4 → v5: YouTube Music — альбом и длина трека из медиаплеера, сопоставление с треками, общий список прослушиваний.
+ALTER TABLE yt_watch ADD COLUMN album TEXT;
+ALTER TABLE yt_watch ADD COLUMN track_sec INTEGER;
+
+CREATE TABLE yt_match (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    track_id TEXT,
+    state TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    UNIQUE (title, channel)
+);
+
+CREATE VIEW music_play AS
+SELECT p.id, p.track_id, p.context_id, p.started_at, p.ms_played, p.utc_offset_min, 'SPOTIFY' AS service
+FROM spotify_play p WHERE p.is_deleted = 0
+UNION ALL
+SELECT w.id, t.id, NULL, w.watched_at, COALESCE(w.duration_sec * 1000, t.duration_ms), w.utc_offset_min, 'YTM'
+FROM yt_watch w
+JOIN yt_match m ON m.title = w.title AND m.channel = COALESCE(w.channel, '') AND m.is_deleted = 0
+JOIN track t ON t.id = m.track_id
+WHERE w.is_deleted = 0 AND w.source = 'YTM';

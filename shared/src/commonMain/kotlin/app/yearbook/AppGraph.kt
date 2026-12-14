@@ -187,6 +187,8 @@ class AppGraph(
     val ratings by lazy { app.yearbook.collector.Ratings(sql, writer) }
 
     val youtube by lazy { app.yearbook.collector.youtube.YouTubeStore(sql, writer, clock) }
+    /** Распознавание треков YouTube Music. */
+    val ytMusic by lazy { app.yearbook.collector.youtube.YtMusicMatcher(sql, writer, { music.searchTracks(it) }, { music.trackDetails(it) }, clock::nowMs, { engine.replayMissing("yt_match") }) }
     val gacha by lazy { app.yearbook.collector.hoyo.GachaService(http, sql, writer) }
     val hoyolab by lazy { app.yearbook.collector.hoyo.HoyoLab(http, vault) }
 
@@ -236,6 +238,7 @@ class AppGraph(
             add(SpotifyCollector(SpotifyWebApi(http, t), ingest, sql, clock::nowMs))
         }
         malApi()?.let { add(MalCollector(it, ingest, sql)) }
+        if (settings.flag(Settings.COLLECT_YOUTUBE, default = true)) add(ytMusic)
         val sources = buildList<GameMetadataSource> {
             val igdbId = settings[Settings.IGDB_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.igdbClientId
             val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()

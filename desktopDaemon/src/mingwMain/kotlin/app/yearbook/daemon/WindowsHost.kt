@@ -196,6 +196,7 @@ class WindowsHost : NativeHost {
         if (rc == 0) v.value else null
     }
 
+    override fun mediaSessions() = windowsMediaSessions()
     override fun localIpv4(): String? = detectLocalIpv4()
 
     override fun deviceName(): String = memScoped {

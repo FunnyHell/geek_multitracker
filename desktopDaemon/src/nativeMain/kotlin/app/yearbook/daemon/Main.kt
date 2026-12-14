@@ -147,22 +147,22 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
     private var youtubeJob: kotlinx.coroutines.Job? = null
 
     /**
-     * YouTube и YouTube Music в браузере: заголовок окна — название активной вкладки. Считается время,
-     * пока вкладка с роликом открыта активной (пауза не видна — это оценка сверху, как и у Spotify по окну).
+     * YouTube и YouTube Music в браузере: заголовок окна — название активной вкладки, а артиста, длину, паузу и вкладку
+     * в фоне даёт медиаплеер Windows (см. [app.yearbook.collector.youtube.BrowserPlayback]).
      */
     private fun watchYouTube() {
         if (!graph.settings.flag(Settings.COLLECT_YOUTUBE, default = true)) return
         val tracker = app.yearbook.collector.youtube.PlaybackTracker(graph.youtube, "WINDOW", graph.clock::nowMs)
+        val playback = app.yearbook.collector.youtube.BrowserPlayback()
         youtubeJob = scope.launch(Dispatchers.IO) {
             try {
                 while (isActive) {
                     val snap = runCatching { probe.snapshot() }.getOrNull()
                     val browsers = snap?.processes?.filter { app.yearbook.collector.youtube.BrowserTitles.isBrowser(it.name) }?.map { it.pid }?.toSet().orEmpty()
-                    // Предпочитаем окно на переднем плане, иначе любое окно браузера с YouTube (музыка в фоне).
-                    val hits = snap?.windows.orEmpty().filter { it.pid in browsers }
-                        .mapNotNull { w -> app.yearbook.collector.youtube.BrowserTitles.parse(w.title)?.let { w.pid to it } }
-                    val hit = hits.firstOrNull { it.first == snap?.foregroundPid } ?: hits.firstOrNull { it.second.first == app.yearbook.collector.youtube.YtSource.YTM }
-                    if (hit == null) tracker.onStopped() else tracker.onPlaying(hit.second.first, hit.second.second)
+                    val windows = snap?.windows.orEmpty().filter { it.pid in browsers }.sortedByDescending { it.pid == snap?.foregroundPid }
+                    val sessions = if (browsers.isEmpty()) emptyList() else runCatching { host.mediaSessions() }.getOrNull()
+                    val now = playback.resolve(windows.map { it.title }, browsers.isNotEmpty() && snap?.foregroundPid in browsers, sessions)
+                    if (now == null) tracker.onStopped() else tracker.onPlaying(now.source, now.title, now.artist, album = now.album, trackSec = now.trackSec)
                     delay(10.seconds)
                 }
             } finally {

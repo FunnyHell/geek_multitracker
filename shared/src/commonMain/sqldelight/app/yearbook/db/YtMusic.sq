@@ -1,0 +1,29 @@
+import kotlin.Boolean;
+
+-- Синхронизируемая. Какой это трек: название и канал из YouTube Music → track. id = UUIDv5("yt-match:<title>\n<channel>").
+-- state: AUTO — найден сам; MANUAL — выбран пользователем; UNSURE — похожих несколько; NONE — не найден; IGNORED — не музыка.
+-- channel — пустая строка, если канал неизвестен.
+CREATE TABLE yt_match (
+    id TEXT NOT NULL PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_deleted INTEGER AS Boolean NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    track_id TEXT,
+    state TEXT NOT NULL,
+    checked_at INTEGER NOT NULL,
+    UNIQUE (title, channel)
+);
+
+-- Все прослушивания с известным треком: Spotify и распознанное из YouTube Music.
+CREATE VIEW music_play AS
+SELECT p.id, p.track_id, p.context_id, p.started_at, p.ms_played, p.utc_offset_min, 'SPOTIFY' AS service
+FROM spotify_play p WHERE p.is_deleted = 0
+UNION ALL
+SELECT w.id, t.id, NULL, w.watched_at, COALESCE(w.duration_sec * 1000, t.duration_ms), w.utc_offset_min, 'YTM'
+FROM yt_watch w
+JOIN yt_match m ON m.title = w.title AND m.channel = COALESCE(w.channel, '') AND m.is_deleted = 0
+JOIN track t ON t.id = m.track_id
+WHERE w.is_deleted = 0 AND w.source = 'YTM';

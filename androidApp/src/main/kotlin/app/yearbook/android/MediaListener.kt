@@ -67,11 +67,13 @@ class MediaListener : NotificationListenerService() {
         val meta = playing?.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
         val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.ifBlank { null }
+        val length = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.let { (it / 1000).toInt() }?.takeIf { it > 0 }
         val source = playing?.let { sourceOf(it.packageName) }
         io.execute {
             val t = tracker ?: return@execute
             if (source == null || title.isNullOrBlank()) t.onStopped()
-            else t.onPlaying(source, title, artist?.removeSuffix(" - Topic"))
+            else t.onPlaying(source, title, artist?.removeSuffix(" - Topic"), album = album, trackSec = length)
         }
     }
 

@@ -27,6 +27,10 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Состояние и действия — `AppViewModel` (`graph`, `platform`, `compute(PeriodChoice)`, `io { }`).
 - Аниме и манга работают без входа в MAL: локальный список — аккаунт `Ids.malLocalAccount`, сведение после входа — `MalMerge`
   (`collector/mal/MalList.kt`). `graph.malList()` есть всегда, вход проверяет `graph.malConnected`.
+- YouTube Music: что играет, даёт медиаплеер системы (`NativeHost.mediaSessions`: Windows — `smtc.def`, Linux — MPRIS, `mpris.def`; Android — `MediaListener`),
+  запасной путь — заголовок окна; сводит их `BrowserPlayback`. Запись — `yt_watch`, какой это трек — `yt_match` (`YtMusicMatcher`, `TrackMatching.kt`:
+  своя история → Deezer; сомнительное не склеивать, выбор вручную — `Entity.YtMatch`). Трек не из Spotify: `spotify_id = "deezer:<id>"`, в ссылки Spotify не подставлять (`realSpotifyId`).
+  Прослушивания обоих сервисов — представление `music_play`; `spotify_play` напрямую читает только сборщик Spotify.
 - Сеть: `Http.client()`, путь к хосту выбирает `ProxyRules` (системный прокси, запасной путь напрямую, свой сервер сначала напрямую).
   Окно — `SystemProxy`, Windows-демон — `WindowsProxy` (WinHTTP сама прокси Windows не берёт). Клиентов мимо `Http.client()` для интернета не создавать.
 - Об изменении данных экраны узнают по `change_log`: сигнал даёт `SqlDelightPort.transaction` (свой процесс) и

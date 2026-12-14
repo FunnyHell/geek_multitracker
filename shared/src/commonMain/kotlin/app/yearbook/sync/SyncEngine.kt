@@ -91,6 +91,18 @@ class SyncEngine(
         return ApplyResult(applied, duplicate, stale, failed)
     }
 
+    /**
+     * Строки таблицы, которые пришли до обновления приложения: старая версия её не знала и только сохранила изменения
+     * в журнале. После обновления их надо применить, иначе они потеряются (сосед второй раз не пришлёт).
+     */
+    fun replayMissing(tableName: String) {
+        val table = requireNotNull(SyncSchema.table(tableName))
+        val rows = sql.query(
+            "SELECT payload FROM change_log WHERE entity = ? AND entity_id NOT IN (SELECT id FROM $tableName) ORDER BY hlc", listOf(tableName),
+        ) { it.bytes(0)!! }
+        if (rows.isNotEmpty()) sql.transaction { rows.forEach { upsertIfNewer(table, RowCodec.decode(it)) } }
+    }
+
     private fun upsertIfNewer(table: SyncTable, incoming: Map<String, Any?>): Boolean {
         val cols = table.columnNames.filter { it in incoming }
         require("id" in cols && "updated_at" in cols) { "В payload нет служебных колонок" }

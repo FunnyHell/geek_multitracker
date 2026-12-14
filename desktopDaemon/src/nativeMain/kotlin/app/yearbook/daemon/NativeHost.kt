@@ -21,6 +21,8 @@ interface NativeHost {
     fun notify(title: String, text: String)
     /** Названия установленных программ (Windows: ключи Uninstall реестра); пусто — платформа не умеет. */
     fun installedAppNames(): List<String> = emptyList()
+    /** Что играет в других программах по данным системы; null — платформа не умеет, остаются заголовки окон. */
+    fun mediaSessions(): List<app.yearbook.collector.youtube.MediaSession>? = null
     fun localIpv4(): String?
     fun deviceName(): String
     fun osName(): String

@@ -122,6 +122,7 @@ kotlin {
     }
     mingwX64 {
         setupDaemon("win32ext")
+        compilations.getByName("main").cinterops.create("smtc") { definitionFile.set(project.file("src/nativeInterop/cinterop/smtc.def")) }
         compilations.getByName("main").cinterops.create("sqlite3") {
             definitionFile.set(project.file("src/nativeInterop/cinterop/sqlite3.def"))
             includeDirs(sqliteSrc)
@@ -133,6 +134,7 @@ kotlin {
     }
     linuxX64 {
         setupDaemon("dbus")
+        compilations.getByName("main").cinterops.create("mpris") { definitionFile.set(project.file("src/nativeInterop/cinterop/mpris.def")) }
         // SQLite и D-Bus — системные (libsqlite3-dev, libdbus-1-dev при сборке; в рантайме есть в любом дистрибутиве).
         binaries.all { linkerOpts("-L/usr/lib/x86_64-linux-gnu", "-L/usr/lib64", "-ldbus-1", "-lsqlite3", "--allow-shlib-undefined") }
     }

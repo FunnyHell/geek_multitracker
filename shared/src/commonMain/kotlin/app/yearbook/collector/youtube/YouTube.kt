@@ -14,7 +14,12 @@ import kotlinx.serialization.json.Json
 /** YT — обычный YouTube, YTM — YouTube Music. */
 enum class YtSource { YT, YTM }
 
-data class YtEntry(val source: YtSource, val videoId: String?, val title: String, val channel: String?, val at: Long, val durationSec: Int?)
+data class YtEntry(
+    val source: YtSource, val videoId: String?, val title: String, val channel: String?, val at: Long, val durationSec: Int?,
+    val album: String? = null,
+    /** Полная длина трека (durationSec — сколько слушали). */
+    val trackSec: Int? = null,
+)
 
 /**
  * Просмотры YouTube. Источники: импорт Google Takeout (вся история, без длительности), заголовки окон браузера
@@ -27,22 +32,26 @@ class YouTubeStore(private val sql: SqlPort, private val writer: SyncWriter, pri
         var n = 0
         writer.write {
             for (e in entries) {
-                val id = Ids.v5("yt:${e.source}:${e.videoId ?: e.title}:${e.at / 1000}")
+                val id = id(e)
                 val exists = sql.query("SELECT 1 FROM yt_watch WHERE id = ?", listOf(id)) { 1 }.isNotEmpty()
                 if (exists) continue
-                upsert(
-                    "yt_watch",
-                    mapOf(
-                        "id" to id, "source" to e.source.name, "video_id" to e.videoId, "title" to e.title, "channel" to e.channel,
-                        "watched_at" to e.at, "duration_sec" to e.durationSec?.toLong(), "utc_offset_min" to clock.utcOffsetMinutes(e.at).toLong(),
-                        "origin" to origin,
-                    ),
-                )
+                upsert("yt_watch", row(e, origin))
                 n++
             }
         }
         return n
     }
+
+    /** Запись живого просмотра; повторный вызов с тем же началом обновляет её. */
+    fun save(e: YtEntry, origin: String) = writer.write { upsert("yt_watch", row(e, origin)) }
+
+    private fun id(e: YtEntry) = Ids.v5("yt:${e.source}:${e.videoId ?: e.title}:${e.at / 1000}")
+
+    private fun row(e: YtEntry, origin: String) = mapOf(
+        "id" to id(e), "source" to e.source.name, "video_id" to e.videoId, "title" to e.title, "channel" to e.channel,
+        "watched_at" to e.at, "duration_sec" to e.durationSec?.toLong(), "utc_offset_min" to clock.utcOffsetMinutes(e.at).toLong(),
+        "origin" to origin, "album" to e.album, "track_sec" to e.trackSec?.toLong(),
+    )
 
     /** Импорт `Takeout/YouTube и YouTube Music/история/watch-history.json` (или английский вариант). */
     fun importTakeout(json: String): Int = record(Takeout.parse(json), "TAKEOUT")
@@ -84,27 +93,93 @@ object Takeout {
 /**
  * Живой трекинг «что играет сейчас»: вызывающий сообщает текущее (или null), трекер сам режет на просмотры.
  * Просмотр короче 20 с не записывается (пролистывание), длиннее 4 ч обрезается (забытая вкладка).
+ * Пауза до 10 минут просмотр не делит: время паузы не считается, запись продолжается.
  */
 class PlaybackTracker(private val store: YouTubeStore, private val origin: String, private val nowMs: () -> Long) {
-    private data class Current(val source: YtSource, val title: String, val channel: String?, val videoId: String?, val since: Long)
+    private data class Current(
+        val source: YtSource, val title: String, val channel: String?, val videoId: String?, val album: String?, val trackSec: Int?,
+        val startedAt: Long, val playedMs: Long = 0, val since: Long?, val pausedAt: Long = 0,
+    )
 
     private var current: Current? = null
 
-    fun onPlaying(source: YtSource, title: String, channel: String? = null, videoId: String? = null) {
+    fun onPlaying(source: YtSource, title: String, channel: String? = null, videoId: String? = null, album: String? = null, trackSec: Int? = null) {
+        val now = nowMs()
         val c = current
-        if (c != null && c.source == source && c.title == title) return
-        flush()
-        current = Current(source, title, channel, videoId, nowMs())
+        // Артист приходит чуть позже названия: дополняем, а не начинаем новую запись.
+        if (c != null && c.source == source && c.title == title && (channel == null || c.channel == null || c.channel == channel) &&
+            (c.since != null || now - c.pausedAt < RESUME_MS) && !finished(c, now)
+        ) {
+            current = c.copy(
+                channel = channel ?: c.channel, videoId = videoId ?: c.videoId, album = album ?: c.album, trackSec = trackSec ?: c.trackSec, since = c.since ?: now,
+            )
+            return
+        }
+        onStopped()
+        current = Current(source, title, channel, videoId, album, trackSec, now, since = now)
     }
 
-    fun onStopped() = flush()
+    /** Трек доиграл (длина известна): дальше это уже повтор, отдельное прослушивание. Запас — на шаг опроса. */
+    private fun finished(c: Current, now: Long): Boolean {
+        val length = (c.trackSec ?: return false) * 1000L
+        if (length < 30_000) return false
+        return if (c.since == null) c.playedMs >= length - 10_000 else c.playedMs + (now - c.since) >= length + 15_000
+    }
 
-    private fun flush() {
+    /** Пауза или конец: записываем сразу — процесс могут закрыть, а продолжение обновит ту же запись. */
+    fun onStopped() {
         val c = current ?: return
-        current = null
-        val sec = ((nowMs() - c.since) / 1000).toInt()
+        val since = c.since ?: return
+        val now = nowMs()
+        val done = c.copy(playedMs = c.playedMs + (now - since), since = null, pausedAt = now)
+        current = done
+        val sec = (done.playedMs / 1000).toInt()
         if (sec < 20) return
-        runCatching { store.record(listOf(YtEntry(c.source, c.videoId, c.title, c.channel, c.since, minOf(sec, 4 * 3600))), origin) }
+        runCatching {
+            store.save(YtEntry(c.source, c.videoId, c.title, c.channel, c.startedAt, minOf(sec, 4 * 3600), c.album, c.trackSec), origin)
+        }
+    }
+
+    private companion object {
+        const val RESUME_MS = 10 * 60_000L
+    }
+}
+
+/** Плеер, о котором сообщает система: Windows (то же, что на панели громкости) или MPRIS в Linux. [url] — адрес страницы, если браузер его даёт. */
+data class MediaSession(
+    val app: String, val title: String, val artist: String?, val album: String?, val lengthSec: Int?, val playing: Boolean, val url: String? = null,
+)
+
+data class NowPlaying(val source: YtSource, val title: String, val artist: String?, val album: String?, val trackSec: Int?)
+
+/**
+ * Что играет в браузере на ПК. Заголовок вкладки говорит, YouTube это или YouTube Music, но без артиста и паузы;
+ * плеер системы — наоборот. Связываем их по названию. Если плеер однажды был на вкладке YouTube Music, его следующие
+ * треки считаются тоже: вкладка может быть в фоне, и её заголовка не видно.
+ */
+class BrowserPlayback {
+    private var musicApp: String? = null
+
+    /** [titles] — заголовки окон браузеров, активное первым ([foreground] — оно на переднем плане); [sessions] null — системного плеера нет. */
+    fun resolve(titles: List<String>, foreground: Boolean, sessions: List<MediaSession>?): NowPlaying? {
+        val tabs = titles.mapIndexedNotNull { i, t -> BrowserTitles.parse(t)?.let { (src, name) -> Triple(i == 0 && foreground, src, name) } }
+        for (s in sessions.orEmpty()) {
+            val tab = tabs.firstOrNull { same(it.third, s.title) }
+            if (tab?.second == YtSource.YTM || (s.url != null && MUSIC_URL in s.url)) musicApp = s.app
+            // Плеер браузера перешёл к другому сайту: это видно по чужой вкладке с тем же названием.
+            else if (s.app == musicApp && (tab != null || s.url != null || s.artist == null || titles.any { TitleReader.key(s.title) in TitleReader.key(it) })) musicApp = null
+        }
+        sessions.orEmpty().firstOrNull { it.app == musicApp && it.playing && it.title.isNotBlank() }
+            ?.let { return NowPlaying(YtSource.YTM, it.title, it.artist, it.album, it.lengthSec) }
+        val hit = tabs.firstOrNull { it.first } ?: tabs.firstOrNull { it.second == YtSource.YTM } ?: return null
+        val session = sessions?.firstOrNull { same(hit.third, it.title) } ?: return NowPlaying(hit.second, hit.third, null, null, null)
+        return if (session.playing) NowPlaying(hit.second, hit.third, session.artist, session.album, session.lengthSec) else null
+    }
+
+    private fun same(a: String, b: String) = TitleReader.key(a) == TitleReader.key(b)
+
+    private companion object {
+        const val MUSIC_URL = "://music.youtube.com"
     }
 }
 

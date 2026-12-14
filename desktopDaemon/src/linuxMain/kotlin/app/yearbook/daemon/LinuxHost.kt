@@ -80,6 +80,7 @@ class LinuxHost : NativeHost {
         system("notify-send -a Yearbook ${shQuote(title)} ${shQuote(text)} >/dev/null 2>&1 &")
     }
 
+    override fun mediaSessions() = linuxMediaSessions()
     override fun localIpv4(): String? = detectLocalIpv4()
 
     override fun deviceName(): String = memScoped {

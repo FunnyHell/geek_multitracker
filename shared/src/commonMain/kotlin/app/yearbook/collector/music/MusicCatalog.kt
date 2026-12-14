@@ -1,6 +1,7 @@
 package app.yearbook.collector.music
 
 import app.yearbook.collector.metadata.MetaCache
+import app.yearbook.collector.youtube.TrackCandidate
 import app.yearbook.net.get
 import app.yearbook.net.list
 import app.yearbook.net.long
@@ -213,6 +214,27 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
             return text to (summary["content_urls"]["desktop"]["page"].str ?: "https://$lang.wikipedia.org/wiki/$title")
         }
         return null
+    }
+
+    data class DeezerArtist(val id: Long?, val name: String, val imageUrl: String?)
+    data class DeezerTrack(val artists: List<DeezerArtist>, val albumId: Long?, val releaseDate: String?)
+
+    /** Поиск треков для сопоставления с YouTube Music. */
+    suspend fun searchTracks(query: String): List<TrackCandidate> =
+        deezer("/search/track", "q" to query, "limit" to 50)?.get("data").list.mapNotNull { t ->
+            TrackCandidate(
+                title = t["title"].str ?: return@mapNotNull null, artists = listOf(t["artist"]["name"].str ?: return@mapNotNull null),
+                durationSec = t["duration"].long?.toInt() ?: 0, album = t["album"]["title"].str, coverUrl = t["album"]["cover_medium"].str,
+                isrc = t["isrc"].str, deezerId = t["id"].long ?: return@mapNotNull null, rank = t["rank"].long ?: 0,
+            )
+        }
+
+    /** Все исполнители трека (в поиске есть только основной). */
+    suspend fun trackDetails(id: Long): DeezerTrack? = deezer("/track/$id")?.let { t ->
+        DeezerTrack(
+            t["contributors"].list.ifEmpty { listOf(t["artist"]) }.mapNotNull { a -> a["name"].str?.let { DeezerArtist(a["id"].long, it, a["picture_big"].str) } }.distinctBy { it.id },
+            t["album"]["id"].long, t["release_date"].str,
+        )
     }
 
     /** [isrc] — точный код записи; без него поиск по исполнителю и названию. */

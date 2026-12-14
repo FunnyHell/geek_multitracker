@@ -54,8 +54,11 @@ class PeriodStats(
     val videoMs: Long = 0,
     val topChannels: List<Ranked> = emptyList(),
     /** YouTube Music: время, треки и артисты (артист — канал «… - Topic» из Takeout; по заголовку окна его нет). */
+    /** Из YouTube Music, но трек не распознан; распознанное входит в musicTotalMs, topTracks и остальные топы. */
     val ytmMs: Long = 0,
     val ytmPlays: Int = 0,
+    /** Всё время YouTube Music, вместе с распознанным. */
+    val ytmTotalMs: Long = 0,
     val topYtmTracks: List<Ranked> = emptyList(),
     val topYtmArtists: List<Ranked> = emptyList(),
 )
@@ -221,9 +224,11 @@ object StatsCalculator {
             }.sortedByDescending { it.valueMs }.take(TOP * 3),
             ytmMs = data.videos.filter { it.source == "YTM" }.sumOf { it.interval.length },
             ytmPlays = data.videos.count { it.source == "YTM" },
-            topYtmTracks = data.videos.filter { it.source == "YTM" }.groupBy { it.title }.map { (t, r) ->
-                val artist = r.firstNotNullOfOrNull { it.channel }?.removeSuffix(" - Topic")
-                Ranked("ytm:$t", if (artist != null) "$t — $artist" else t, null, r.sumOf { it.interval.length }, r.size)
+            ytmTotalMs = data.videos.filter { it.source == "YTM" }.sumOf { it.interval.length } + data.plays.filter { it.service == "YTM" }.sumOf { it.interval.length },
+            topYtmTracks = data.videos.filter { it.source == "YTM" }.groupBy { it.title to it.channel.orEmpty() }.map { (k, r) ->
+                val (t, channel) = k
+                val artist = channel.removeSuffix(" - Topic").ifBlank { null }
+                Ranked("$t\n$channel", if (artist != null) "$t — $artist" else t, null, r.sumOf { it.interval.length }, r.size)
             }.sortedByDescending { it.valueMs }.take(TOP * 3),
             topYtmArtists = data.videos.filter { it.source == "YTM" && it.channel != null }.groupBy { it.channel!!.removeSuffix(" - Topic") }.map { (a, r) ->
                 Ranked("ytma:$a", a, null, r.sumOf { it.interval.length }, r.size)

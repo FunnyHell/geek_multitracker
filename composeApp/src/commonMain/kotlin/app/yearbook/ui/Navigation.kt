@@ -16,6 +16,8 @@ sealed interface Entity {
     data class Track(val id: String) : Entity
     data class Artist(val id: String) : Entity
     data class Album(val id: String) : Entity
+    /** Выбор трека для названия из YouTube Music. */
+    data class YtMatch(val title: String, val channel: String) : Entity
     /** Фильм или сериал TMDB. */
     data class Movie(val tmdbId: Long, val tv: Boolean) : Entity
     /** Крутки HoYoverse и Wuthering Waves (на телефоне открываются страницей из «Игр»). */

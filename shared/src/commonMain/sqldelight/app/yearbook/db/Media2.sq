@@ -73,7 +73,10 @@ CREATE TABLE yt_watch (
     watched_at INTEGER NOT NULL,
     duration_sec INTEGER,
     utc_offset_min INTEGER NOT NULL,
-    origin TEXT NOT NULL
+    origin TEXT NOT NULL,
+    -- Из медиаплеера системы: альбом и полная длина трека (duration_sec — сколько слушали).
+    album TEXT,
+    track_sec INTEGER
 );
 
 CREATE INDEX yt_watch_time ON yt_watch(watched_at);

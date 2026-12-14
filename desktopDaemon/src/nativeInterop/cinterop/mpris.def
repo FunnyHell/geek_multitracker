@@ -1,0 +1,119 @@
+# MPRIS — плееры Linux в D-Bus: что играет в браузере (Firefox, Chrome) — название, артист, альбом, длина, пауза, иногда адрес страницы.
+headers = dbus/dbus.h
+headerFilter = yb_mpris_none
+package = app.yearbook.daemon.mpris
+compilerOpts = -I/usr/include/dbus-1.0 -I/usr/lib/x86_64-linux-gnu/dbus-1.0/include -I/usr/lib64/dbus-1.0/include
+---
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+typedef struct YbPlayer {
+    char app[256];
+    char title[2048];
+    char artist[2048];
+    char album[2048];
+    char url[2048];
+    int playing;
+    int64_t lengthUs;
+} YbPlayer;
+
+static DBusConnection* ybBus;
+
+static void ybCopy(char* out, const char* s, size_t cap) {
+    size_t n = s ? strlen(s) : 0;
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;  // не резать букву UTF-8 пополам
+    }
+    if (n) memcpy(out, s, n);
+    out[n] = 0;
+}
+
+static DBusMessage* ybCall(DBusMessage* call) {
+    DBusMessage* reply = dbus_connection_send_with_reply_and_block(ybBus, call, 1000, NULL);
+    dbus_message_unref(call);
+    return reply;
+}
+
+static void ybString(DBusMessageIter* v, char* out, size_t cap) {
+    if (dbus_message_iter_get_arg_type(v) == DBUS_TYPE_STRING) {
+        const char* s; dbus_message_iter_get_basic(v, &s); ybCopy(out, s, cap);
+    } else if (dbus_message_iter_get_arg_type(v) == DBUS_TYPE_ARRAY && dbus_message_iter_get_element_type(v) == DBUS_TYPE_STRING) {
+        // xesam:artist — список.
+        DBusMessageIter a; dbus_message_iter_recurse(v, &a);
+        char all[2048]; all[0] = 0;
+        for (; dbus_message_iter_get_arg_type(&a) == DBUS_TYPE_STRING; dbus_message_iter_next(&a)) {
+            const char* s; dbus_message_iter_get_basic(&a, &s);
+            if (strlen(all) + strlen(s) + 3 > sizeof(all)) break;
+            if (all[0]) strcat(all, ", ");
+            strcat(all, s);
+        }
+        ybCopy(out, all, cap);
+    }
+}
+
+static void ybProps(DBusMessageIter* dict, YbPlayer* p) {
+    DBusMessageIter e;
+    if (dbus_message_iter_get_arg_type(dict) != DBUS_TYPE_ARRAY) return;
+    for (dbus_message_iter_recurse(dict, &e); dbus_message_iter_get_arg_type(&e) == DBUS_TYPE_DICT_ENTRY; dbus_message_iter_next(&e)) {
+        DBusMessageIter kv, v; const char* k;
+        dbus_message_iter_recurse(&e, &kv);
+        if (dbus_message_iter_get_arg_type(&kv) != DBUS_TYPE_STRING) continue;
+        dbus_message_iter_get_basic(&kv, &k);
+        dbus_message_iter_next(&kv);
+        if (dbus_message_iter_get_arg_type(&kv) != DBUS_TYPE_VARIANT) continue;
+        dbus_message_iter_recurse(&kv, &v);
+        if (!strcmp(k, "Metadata")) ybProps(&v, p);
+        else if (!strcmp(k, "PlaybackStatus")) { char s[32]; s[0] = 0; ybString(&v, s, sizeof s); p->playing = !strcmp(s, "Playing"); }
+        else if (!strcmp(k, "xesam:title")) ybString(&v, p->title, sizeof p->title);
+        else if (!strcmp(k, "xesam:artist")) ybString(&v, p->artist, sizeof p->artist);
+        else if (!strcmp(k, "xesam:album")) ybString(&v, p->album, sizeof p->album);
+        else if (!strcmp(k, "xesam:url")) ybString(&v, p->url, sizeof p->url);
+        else if (!strcmp(k, "mpris:length")) {
+            int t = dbus_message_iter_get_arg_type(&v);
+            if (t == DBUS_TYPE_INT64 || t == DBUS_TYPE_UINT64) dbus_message_iter_get_basic(&v, &p->lengthUs);
+        }
+    }
+}
+
+// Заполняет out сведениями о плеерах; -1 — нет сеансовой шины D-Bus.
+static int yb_players(YbPlayer* out, int cap) {
+    static const char prefix[] = "org.mpris.MediaPlayer2.";
+    static const char iface[] = "org.mpris.MediaPlayer2.Player";
+    const char* ifacePtr = iface;
+    int count = 0;
+    if (ybBus && !dbus_connection_get_is_connected(ybBus)) { dbus_connection_unref(ybBus); ybBus = NULL; }
+    if (!ybBus) {
+        // Своё соединение: общее занято значком в трее, у которого цикл в другом потоке.
+        dbus_threads_init_default();
+        ybBus = dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
+        if (!ybBus) return -1;
+        dbus_connection_set_exit_on_disconnect(ybBus, FALSE);
+    }
+    DBusMessage* names = ybCall(dbus_message_new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"));
+    if (!names) return -1;
+    DBusMessageIter it, n;
+    if (dbus_message_iter_init(names, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_ARRAY) {
+        for (dbus_message_iter_recurse(&it, &n); dbus_message_iter_get_arg_type(&n) == DBUS_TYPE_STRING && count < cap; dbus_message_iter_next(&n)) {
+            const char* name; dbus_message_iter_get_basic(&n, &name);
+            if (strncmp(name, prefix, sizeof(prefix) - 1)) continue;
+            DBusMessage* call = dbus_message_new_method_call(name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll");
+            dbus_message_set_auto_start(call, FALSE);
+            dbus_message_append_args(call, DBUS_TYPE_STRING, &ifacePtr, DBUS_TYPE_INVALID);
+            DBusMessage* r = ybCall(call);
+            DBusMessageIter d;
+            if (!r) continue;
+            YbPlayer* p = &out[count];
+            memset(p, 0, sizeof *p);
+            ybCopy(p->app, name + sizeof(prefix) - 1, sizeof p->app);
+            if (dbus_message_iter_init(r, &d)) { ybProps(&d, p); count++; }
+            dbus_message_unref(r);
+        }
+    }
+    dbus_message_unref(names);
+    // Сигналы шины нам не нужны, но очередь входящих надо разбирать.
+    dbus_connection_read_write(ybBus, 0);
+    for (DBusMessage* m; (m = dbus_connection_pop_message(ybBus)); ) dbus_message_unref(m);
+    return count;
+}

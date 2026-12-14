@@ -1,0 +1,128 @@
+# Медиаплеер Windows (System Media Transport Controls): что играет в браузере — название, артист, альбом, длина, пауза.
+# WinRT вызывается как обычный COM по номерам методов из windows.media.control.h: заголовков WinRT в тулчейне Kotlin/Native нет.
+headers = windows.h
+headerFilter = yb_smtc_none
+package = app.yearbook.daemon.smtc
+compilerOpts = -DWIN32_LEAN_AND_MEAN
+---
+#include <stdint.h>
+
+typedef struct YbMedia {
+    wchar_t app[160];
+    wchar_t title[512];
+    wchar_t artist[512];
+    wchar_t album[512];
+    int32_t status;   // 4 — играет, 5 — пауза
+    int64_t lengthMs;
+} YbMedia;
+
+typedef void* YbStr;
+typedef HRESULT (WINAPI *YbRoGetFactory)(YbStr, const GUID*, void**);
+typedef HRESULT (WINAPI *YbCreateStr)(const wchar_t*, UINT32, YbStr*);
+typedef HRESULT (WINAPI *YbDeleteStr)(YbStr);
+typedef const wchar_t* (WINAPI *YbRawStr)(YbStr, UINT32*);
+typedef HRESULT (WINAPI *YbMtaUsage)(void**);
+
+static YbRoGetFactory ybFactory;
+static YbCreateStr ybCreate;
+static YbDeleteStr ybDelete;
+static YbRawStr ybRaw;
+static void* ybManager;
+
+#define YB_M(o, n) ((*(void***)(o))[n])
+typedef HRESULT (WINAPI *YbGet)(void*, void*);
+typedef HRESULT (WINAPI *YbAt)(void*, UINT32, void**);
+typedef HRESULT (WINAPI *YbQi)(void*, const GUID*, void**);
+
+static HRESULT ybGet(void* o, int n, void* out) { return ((YbGet)YB_M(o, n))(o, out); }
+static void ybRelease(void* o) { if (o) ((ULONG (WINAPI *)(void*))YB_M(o, 2))(o); }
+
+static void ybText(void* o, int n, wchar_t* out, int cap) {
+    YbStr s = 0;
+    out[0] = 0;
+    if (FAILED(ybGet(o, n, &s)) || !s) return;
+    UINT32 len = 0;
+    const wchar_t* raw = ybRaw(s, &len);
+    if (len > (UINT32)(cap - 1)) len = cap - 1;
+    for (UINT32 i = 0; i < len; i++) out[i] = raw[i];
+    out[len] = 0;
+    ybDelete(s);
+}
+
+// Ждёт асинхронную операцию WinRT (обычно миллисекунды, не дольше 2 с) и забирает результат.
+static void* ybAwait(void* op) {
+    static const GUID asyncInfo = {0x00000036, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
+    void* info = 0; void* result = 0;
+    if (!op) return 0;
+    if (SUCCEEDED(((YbQi)YB_M(op, 0))(op, &asyncInfo, &info)) && info) {
+        int32_t st = 0;
+        for (int i = 0; i < 400; i++) {
+            if (FAILED(ybGet(info, 7, &st)) || st != 0) break;
+            Sleep(5);
+        }
+        if (st == 1 && FAILED(ybGet(op, 8, &result))) result = 0;
+        ybRelease(info);
+    }
+    ybRelease(op);
+    return result;
+}
+
+static int ybInit(void) {
+    static const GUID statics = {0x2050c4ee, 0x11a0, 0x57de, {0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45}};
+    static const wchar_t name[] = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
+    static void* cookie;
+    if (ybManager) return 1;
+    HMODULE dll = LoadLibraryA("combase.dll");
+    if (!dll) return 0;
+    YbMtaUsage mta = (YbMtaUsage)GetProcAddress(dll, "CoIncrementMTAUsage");
+    ybFactory = (YbRoGetFactory)GetProcAddress(dll, "RoGetActivationFactory");
+    ybCreate = (YbCreateStr)GetProcAddress(dll, "WindowsCreateString");
+    ybDelete = (YbDeleteStr)GetProcAddress(dll, "WindowsDeleteString");
+    ybRaw = (YbRawStr)GetProcAddress(dll, "WindowsGetStringRawBuffer");
+    if (!mta || !ybFactory || !ybCreate || !ybDelete || !ybRaw) return 0;
+    // Опрос идёт из разных потоков пула: держим общий многопоточный апартамент на всё время работы.
+    if (!cookie && FAILED(mta(&cookie))) return 0;
+    YbStr s = 0; void* factory = 0; void* op = 0;
+    if (FAILED(ybCreate(name, (UINT32)(sizeof(name) / sizeof(wchar_t) - 1), &s))) return 0;
+    HRESULT hr = ybFactory(s, &statics, &factory);
+    ybDelete(s);
+    if (FAILED(hr) || !factory) return 0;
+    if (SUCCEEDED(ybGet(factory, 6, &op))) ybManager = ybAwait(op);
+    ybRelease(factory);
+    return ybManager != 0;
+}
+
+// Заполняет out сведениями о плеерах; -1 — Windows не дала доступ (старая версия, служебный сеанс).
+static int yb_media_sessions(YbMedia* out, int cap) {
+    if (!ybInit()) return -1;
+    void* list = 0; UINT32 n = 0; int count = 0;
+    if (FAILED(ybGet(ybManager, 7, &list)) || !list) { ybRelease(ybManager); ybManager = 0; return -1; }
+    ybGet(list, 7, &n);
+    for (UINT32 i = 0; i < n && count < cap; i++) {
+        void* session = 0; void* info = 0; void* time = 0; void* op = 0;
+        if (FAILED(((YbAt)YB_M(list, 6))(list, i, &session)) || !session) continue;
+        YbMedia* m = &out[count];
+        ZeroMemory(m, sizeof(YbMedia));
+        ybText(session, 6, m->app, 160);
+        if (SUCCEEDED(ybGet(session, 9, &info)) && info) { ybGet(info, 7, &m->status); ybRelease(info); }
+        if (SUCCEEDED(ybGet(session, 8, &time)) && time) {
+            int64_t end = 0;
+            ybGet(time, 7, &end);
+            m->lengthMs = end / 10000;
+            ybRelease(time);
+        }
+        if (SUCCEEDED(ybGet(session, 7, &op))) {
+            void* props = ybAwait(op);
+            if (props) {
+                ybText(props, 6, m->title, 512);
+                ybText(props, 9, m->artist, 512);
+                ybText(props, 10, m->album, 512);
+                ybRelease(props);
+                count++;
+            }
+        }
+        ybRelease(session);
+    }
+    ybRelease(list);
+    return count;
+}
