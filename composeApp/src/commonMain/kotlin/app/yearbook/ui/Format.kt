@@ -66,6 +66,20 @@ object Fmt {
         ActivityCategory.OTHER -> "Другое"
     }
 
+    /** «Игры с музыкой», «Только музыка», «Игры» — см. [app.yearbook.analytics.TimeState]. */
+    fun state(s: app.yearbook.analytics.TimeState) = when {
+        s.withMusic -> category(s.main) + " с музыкой"
+        s.main == ActivityCategory.MUSIC -> "Только музыка"
+        s.main == ActivityCategory.GAMES -> "Только игры"
+        else -> category(s.main)
+    }
+
+    /** Доля в процентах; ненулевое меньше процента — «<1%». */
+    fun percent(part: Long, total: Long): String {
+        val p = if (total <= 0) 0.0 else part * 100.0 / total
+        return if (p > 0 && p < 1) "<1%" else "${kotlin.math.round(p).toInt()}%"
+    }
+
     fun habitCategory(c: HabitCategory) = when (c) {
         HabitCategory.BOOK -> "Книги"
         HabitCategory.STUDY -> "Учёба"

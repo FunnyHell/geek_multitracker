@@ -164,6 +164,15 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope, p
         File(dialog.directory, name).readText()
     }
 
+    override suspend fun pickExport(title: String): List<String> = withContext(Dispatchers.IO) {
+        val dialog = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+        dialog.isMultipleMode = true
+        dialog.setFilenameFilter { _, name -> name.endsWith(".json", true) || name.endsWith(".zip", true) }
+        dialog.file = "*.zip;*.json"
+        dialog.isVisible = true
+        dialog.files.flatMap { f -> f.inputStream().use { app.yearbook.ui.ExportFiles.read(f.name, it) } }
+    }
+
     override suspend fun detectSteamId(): String? = withContext(Dispatchers.IO) {
         steamRoots().map { File(it, "config/loginusers.vdf") }.firstOrNull { it.isFile }
             ?.let { SteamIdParser.fromLoginUsers(it.readText()) }

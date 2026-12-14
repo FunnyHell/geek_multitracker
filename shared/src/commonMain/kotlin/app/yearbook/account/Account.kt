@@ -218,7 +218,7 @@ class AccountService(
 
     /** Запрос к своему серверу от имени вошедшего пользователя (друзья, профиль). Ошибка — текст ответа сервера. */
     suspend fun authed(method: HttpMethod, path: String, body: String? = null): String {
-        val url = server ?: error("Войдите в аккаунт в настройках")
+        val url = server ?: error("Войдите в аккаунт в профиле")
         return check(
             http.request(url + path) {
                 this.method = method

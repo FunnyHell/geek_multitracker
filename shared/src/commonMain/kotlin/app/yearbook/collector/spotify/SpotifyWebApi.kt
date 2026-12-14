@@ -1,6 +1,7 @@
 package app.yearbook.collector.spotify
 
 import app.yearbook.auth.TokenManager
+import app.yearbook.collector.youtube.TitleReader
 import app.yearbook.net.Http.jsonOrThrow
 import app.yearbook.net.bool
 import app.yearbook.net.get
@@ -67,6 +68,21 @@ class SpotifyWebApi(private val http: HttpClient, private val tokens: TokenManag
     }
 
     override suspend fun playlistName(id: String): String? = get("/playlists/$id", "fields" to "name").second["name"].str
+
+    override suspend fun track(id: String): SpotifyTrack? = try {
+        parseTrack(get("/tracks/$id").second)
+    } catch (e: app.yearbook.net.HttpStatusException) {
+        if (e.status == 404 || e.status == 400) null else throw e
+    }
+
+    /** Совпасть должны и название, и исполнитель: первый ответ поиска бывает кавером или караоке. */
+    override suspend fun findTrack(title: String, artist: String): SpotifyTrack? {
+        fun key(s: String) = TitleReader.key(TitleReader.clean(s))
+        val (_, j) = get("/search", "type" to "track", "limit" to 10, "q" to "track:${title.replace(':', ' ')} artist:${artist.replace(':', ' ')}")
+        return j["tracks"]["items"].list.mapNotNull(::parseTrack).firstOrNull { t ->
+            key(t.name) == key(title) && t.artists.any { TitleReader.key(it.name) == TitleReader.key(artist) }
+        }
+    }
 
     private fun parseTrack(t: JsonElement?): SpotifyTrack? {
         if (t == null || t["type"].str == "episode") return null

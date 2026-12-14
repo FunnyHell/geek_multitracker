@@ -91,6 +91,9 @@ interface Platform {
     fun requestMediaAccess() = Unit
     /** Выбрать и прочитать файл (импорт Takeout); null — отмена или не поддерживается. */
     suspend fun pickTextFile(title: String, extension: String): String? = null
+
+    /** Файлы выгрузки (JSON или ZIP, на ПК можно несколько сразу): тексты JSON из них; пустой список — ничего не выбрано. */
+    suspend fun pickExport(title: String): List<String> = emptyList()
     /** Папка для копий базы; null — платформа не поддерживает. */
     val backupDir: String? get() = null
     fun deleteFile(path: String) = Unit
@@ -183,6 +186,10 @@ data class GameDetail(val id: String, val title: String, val coverUrl: String?, 
 @OptIn(FlowPreview::class)
 private const val KEY_THEME = "ui.theme"
 private const val KEY_PALETTE = "ui.palette"
+private const val KEY_SECTIONS = "ui.sections"
+private const val KEY_PHONE_BAR = "ui.phone_bar"
+private const val KEY_TILES = "ui.tiles"
+private const val KEY_TILES_PHONE = "ui.tiles.phone"
 
 class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
@@ -215,11 +222,24 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     /** Короткое сообщение поверх окна (результат перетаскивания файла и т. п.). */
     val toast = MutableStateFlow<String?>(null)
 
-    /** Перетащенный в окно JSON: история YouTube из Takeout. */
-    fun importDroppedJson(name: String, text: String) = io {
+    /** Запись истории Spotify из выгрузки; возвращает сообщение для пользователя. */
+    fun importSpotify(texts: List<String>): String {
+        val export = app.yearbook.collector.spotify.SpotifyExport
+        check(texts.all(export::looksLike)) { "это не история прослушиваний из выгрузки Spotify" }
+        val r = graph.spotifyHistory.import(texts.flatMap(export::parse))
+        fun day(ms: Long) = app.yearbook.core.Calendar.localDate(ms, graph.clock.utcOffsetMinutes(ms)).let { "${Fmt.date(it)} ${it.year}" }
+        val span = if (r.from != null && r.to != null) " за ${day(r.from!!)} — ${day(r.to!!)}" else ""
+        return "Spotify: добавлено прослушиваний — ${Fmt.grouped(r.added.toLong())}$span" + (if (r.known > 0) ", уже было — ${Fmt.grouped(r.known.toLong())}" else "")
+    }
+
+    /** Перетащенные в окно файлы: история YouTube из Takeout или выгрузка Spotify. */
+    fun importDropped(name: String, read: () -> List<String>) = io {
         toast.value = "Импорт $name…"
         toast.value = runCatching {
-            check("titleUrl" in text || "\"header\"" in text) { "это не watch-history.json из Google Takeout" }
+            val texts = read()
+            if (texts.any(app.yearbook.collector.spotify.SpotifyExport::looksLike)) return@runCatching importSpotify(texts)
+            val text = texts.single()
+            check("titleUrl" in text || "\"header\"" in text) { "не похоже ни на watch-history.json из Google Takeout, ни на историю Spotify" }
             val n = graph.youtube.importTakeout(text)
             "YouTube: добавлено просмотров — $n"
         }.getOrElse { "$name: ${it.message}" }
@@ -258,6 +278,10 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         val first = dataStart.value ?: return p.period.start <= graph.clock.nowMs() && p.period.end > graph.clock.nowMs()
         return p.period.end > first
     }
+
+    /** Платформа каждой игры (имя GamePlatform). */
+    fun gamePlatforms(): Map<String, String> =
+        graph.sql.query("SELECT id, platform FROM game WHERE is_deleted = 0 AND merged_into_id IS NULL") { it.string(0)!! to it.string(1)!! }.toMap()
 
     private fun loadAllTimeGames(): List<Ranked> = graph.sql.query(
         """
@@ -472,7 +496,10 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     val connections = MutableStateFlow<List<ConnectionInfo>>(emptyList())
 
-    fun refreshConnections() = io { connections.value = loadConnections() }
+    fun refreshConnections() = io {
+        nick.value = graph.account.nick.takeIf { graph.account.loggedIn }
+        connections.value = loadConnections()
+    }
 
     /** Сервисы, которым нужен повторный вход. Отметку ставит фоновый сбор, поэтому перечитываем по таймеру. */
     val authProblems = MutableStateFlow<List<AuthProblem>>(emptyList())
@@ -589,11 +616,36 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         refreshConnections()
         if (r.received.isEmpty()) "Подключения общие на всех ваших устройствах" else "Подключено: " + r.received.joinToString(", ")
     }
-    val gachaEnabled = MutableStateFlow(graph.settings[Settings.GACHA_ENABLED] == "true")
-    fun setGachaEnabled(enabled: Boolean) {
-        gachaEnabled.value = enabled
-        io { graph.settings[Settings.GACHA_ENABLED] = enabled.toString() }
+    // ---------- Раскладка: разделы меню, нижняя панель телефона, плитки обзора ----------
+
+    /** Разделы меню: порядок и скрытые. «Крутки» до появления этой настройки включались отдельно — учитываем. */
+    val sections = MutableStateFlow(Layout.decode(graph.settings[KEY_SECTIONS], Sections.menuDefaults(graph.settings[Settings.GACHA_ENABLED] == "true")))
+    val phoneBar = MutableStateFlow(Layout.decode(graph.settings[KEY_PHONE_BAR], Sections.phoneDefaults))
+    private val tilesWide = MutableStateFlow(Layout.decode(graph.settings[KEY_TILES], OverviewTile.defaults))
+    private val tilesPhone = MutableStateFlow(Layout.decode(graph.settings[KEY_TILES_PHONE], OverviewTile.defaults))
+
+    /** Плитки обзора: у узкого экрана и у широкого раскладка своя. */
+    fun tiles(compact: Boolean): StateFlow<List<LayoutItem<OverviewTile>>> = if (compact) tilesPhone else tilesWide
+
+    fun setSections(items: List<LayoutItem<Destination>>) {
+        sections.value = items
+        io { graph.settings[KEY_SECTIONS] = Layout.encode(sections.value) }
     }
+
+    fun setPhoneBar(items: List<LayoutItem<Destination>>) {
+        phoneBar.value = items
+        io { graph.settings[KEY_PHONE_BAR] = Layout.encode(phoneBar.value) }
+    }
+
+    fun setTiles(compact: Boolean, items: List<LayoutItem<OverviewTile>>) {
+        val state = if (compact) tilesPhone else tilesWide
+        state.value = items
+        // Пишем текущее значение, а не items: записи идут параллельно, и последней могла бы лечь устаревшая.
+        io { graph.settings[if (compact) KEY_TILES_PHONE else KEY_TILES] = Layout.encode(state.value) }
+    }
+
+    /** Ник вошедшего пользователя; null — входа нет. */
+    val nick = MutableStateFlow(graph.account.nick.takeIf { graph.account.loggedIn })
     fun setAutostart(enabled: Boolean) = io { graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
     fun saveSecret(key: String, value: String?) = io {
         if (value.isNullOrBlank()) { graph.vault.delete(key); graph.connections.forgotten(key) }

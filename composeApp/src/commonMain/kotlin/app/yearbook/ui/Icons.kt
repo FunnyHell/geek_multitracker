@@ -30,6 +30,22 @@ object AppIcons {
         moveTo(15f, 4.3f); arcTo(3.3f, 3.3f, 0f, false, true, 15f, 10.7f)
         moveTo(17.5f, 14.3f); curveTo(19.8f, 15f, 21.5f, 16.8f, 21.5f, 20f)
     }
+    /** Один человек: голова и плечи. */
+    val Profile = icon("profile") {
+        moveTo(12f, 12f); arcTo(4f, 4f, 0f, true, true, 12f, 4f); arcTo(4f, 4f, 0f, true, true, 12f, 12f)
+        moveTo(4f, 21f); curveTo(4f, 17f, 7.5f, 15f, 12f, 15f); curveTo(16.5f, 15f, 20f, 17f, 20f, 21f)
+    }
+    val Up = icon("up") { moveTo(5f, 15f); lineTo(12f, 8f); lineTo(19f, 15f) }
+    val Down = icon("down") { moveTo(5f, 9f); lineTo(12f, 16f); lineTo(19f, 9f) }
+    /** Карандаш. */
+    val Edit = icon("edit") {
+        moveTo(4f, 20f); lineTo(5f, 15.5f); lineTo(16f, 4.5f); lineTo(19.5f, 8f); lineTo(8.5f, 19f); close(); moveTo(13.5f, 7f); lineTo(17f, 10.5f)
+    }
+    val Grid = icon("grid") {
+        moveTo(4f, 4f); lineTo(10f, 4f); lineTo(10f, 10f); lineTo(4f, 10f); close(); moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f); lineTo(14f, 10f); close()
+        moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f); lineTo(4f, 20f); close(); moveTo(14f, 14f); lineTo(20f, 14f); lineTo(20f, 20f); lineTo(14f, 20f); close()
+    }
+    val Rows = icon("rows") { moveTo(4f, 6f); lineTo(20f, 6f); moveTo(4f, 12f); lineTo(20f, 12f); moveTo(4f, 18f); lineTo(20f, 18f) }
     val Overview = icon("overview") {
         moveTo(4f, 20f); lineTo(4f, 12f); moveTo(10f, 20f); lineTo(10f, 6f); moveTo(16f, 20f); lineTo(16f, 10f)
         moveTo(21f, 20f); lineTo(21f, 4f); moveTo(2f, 21f); lineTo(22f, 21f)

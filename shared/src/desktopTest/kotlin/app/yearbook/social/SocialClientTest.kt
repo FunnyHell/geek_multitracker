@@ -96,6 +96,15 @@ class SocialClientTest {
         assertEquals(profile.periods, seen.periods)
         assertTrue(a.friends().single().profileUpdatedAt != null)
 
+        // «Сейчас»: виден другу, пока не убрали.
+        b.putNow(NowState(NowItem("Deadlock", ref = "steam:1422450", elapsedMs = 60_000), NowItem("Песня \"в кавычках\"", "МУККА")))
+        val live = a.friendsNow().single()
+        assertEquals("e2e_b$tag", live.nick)
+        assertEquals("Песня \"в кавычках\"", live.state.music!!.name)
+        assertTrue(live.state.game!!.elapsedMs in 60_000..70_000)
+        b.putNow(null)
+        assertEquals(emptyList(), a.friendsNow())
+
         // Вход с другого «устройства» по тому же паролю видит тех же друзей.
         val (cAcc, c) = client()
         cAcc.login(server, "e2e_a$tag", "password-a-$tag")

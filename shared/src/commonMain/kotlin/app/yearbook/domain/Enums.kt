@@ -41,7 +41,7 @@ enum class HabitCategory { BOOK, STUDY, WORKOUT, PROJECT, CUSTOM }
 
 enum class HabitUnit { TIME, COUNT, PAGES }
 
-enum class PlaySource { RECENTLY_PLAYED, LIVE }
+enum class PlaySource { RECENTLY_PLAYED, LIVE, EXPORT }
 
 enum class PlaybackContextType { PLAYLIST, ALBUM, ARTIST, SHOW, COLLECTION, RADIO, UNKNOWN }
 

@@ -259,7 +259,7 @@ fun ArtistPage(vm: AppViewModel, id: String, width: WidthClass) {
                     ),
                 )
                 val genres = (i?.genres?.map { it.first } ?: emptyList()).ifEmpty { a.genres }
-                if (genres.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { genres.forEach { AssistChip(onClick = {}, label = { Text(it) }) } }
+                if (genres.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { genres.forEach { AssistChip(onClick = { vm.nav.open(Entity.Genre(app.yearbook.domain.GenreDomain.MUSIC, it)) }, label = { Text(it) }) } }
             }
             ListenButtons(vm, listenLinks(a.name, spotifyUrl("artist", a.spotifyId, a.name), i?.deezerUrl), youtubeSearch("${a.name} official music video"))
             if (i == null && error == null) Loading()

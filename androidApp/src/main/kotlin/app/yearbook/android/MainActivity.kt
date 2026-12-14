@@ -1,6 +1,7 @@
 package app.yearbook.android
 
 import app.yearbook.android.widget.refreshWidgets
+import app.yearbook.ui.ExportFiles
 import app.yearbook.ui.AppHints
 import app.yearbook.Settings
 import android.Manifest
@@ -206,6 +207,15 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
     override suspend fun pickTextFile(title: String, extension: String): String? {
         val uri = activity.pickDocument(arrayOf("application/json", "text/*", "*/*")) ?: return null
         return withContext(Dispatchers.IO) { activity.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }
+    }
+    override suspend fun pickExport(title: String): List<String> {
+        val uri = activity.pickDocument(arrayOf("application/zip", "application/json", "*/*")) ?: return emptyList()
+        return withContext(Dispatchers.IO) {
+            val resolver = activity.contentResolver
+            // У ссылки проводника имени файла может не быть, поэтому архив узнаём по первым байтам.
+            val zip = resolver.openInputStream(uri)?.use { it.read() == 'P'.code && it.read() == 'K'.code } == true
+            resolver.openInputStream(uri)?.use { ExportFiles.read(if (zip) "export.zip" else "export.json", it) }.orEmpty()
+        }
     }
     override fun requestMediaAccess() = activity.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
 

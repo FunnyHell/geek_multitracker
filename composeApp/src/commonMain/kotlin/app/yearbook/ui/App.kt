@@ -32,7 +32,9 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuite
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldLayout
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -71,6 +73,7 @@ enum class Destination(val title: String, val icon: ImageVector) {
     HABITS("Привычки", AppIcons.Habits),
     WRAPPED("Итоги", AppIcons.Wrapped),
     FRIENDS("Друзья", AppIcons.Friends),
+    PROFILE("Профиль", AppIcons.Profile),
     SETTINGS("Настройки", AppIcons.Settings),
 }
 
@@ -90,7 +93,7 @@ fun currentWidthClass(): WidthClass {
 }
 
 /** Действия верхней строки, доступные с любого экрана (на телефоне нет места в нижней панели). */
-class AppActions(val openSettings: (() -> Unit)?, val isDark: Boolean, val toggleTheme: () -> Unit, val openSearch: () -> Unit = {})
+class AppActions(val openProfile: (() -> Unit)?, val nick: String?, val isDark: Boolean, val toggleTheme: () -> Unit, val openSearch: () -> Unit = {})
 
 val LocalAppActions = staticCompositionLocalOf<AppActions?> { null }
 
@@ -116,23 +119,20 @@ fun YearbookApp(vm: AppViewModel) {
             WidthClass.MEDIUM, WidthClass.EXPANDED -> NavigationSuiteType.NavigationRail
             WidthClass.LARGE -> NavigationSuiteType.NavigationDrawer
         }
-        // На телефоне пять пунктов: Обзор, Игры, Медиа, Привычки, Итоги; настройки — значком сверху.
-        val phone = listOf(Destination.OVERVIEW, Destination.GAMES, Destination.MEDIA, Destination.HABITS, Destination.WRAPPED)
-        val gacha by vm.gachaEnabled.collectAsState()
-        val items = if (compact) phone else Destination.entries.filter { it != Destination.MEDIA && (gacha || it != Destination.GACHA) }
-        // Пункт, которого нет в текущей раскладке (окно сузили/расширили), сводим к ближайшему.
-        val current = when {
-            compact && destination in listOf(Destination.MUSIC, Destination.ANIME, Destination.MANGA, Destination.MOVIES) -> Destination.MEDIA
-            !compact && destination == Destination.MEDIA -> Destination.MUSIC
-            destination == Destination.GACHA && (compact || !gacha) -> Destination.GAMES
-            destination == Destination.FRIENDS && compact -> Destination.OVERVIEW
-            else -> destination
-        }
+        // Что в меню и в каком порядке, решает пользователь (Layout.kt). На телефоне — пять пунктов внизу, остальное из профиля.
+        val sections by vm.sections.collectAsState()
+        val phone by vm.phoneBar.collectAsState()
+        val nick by vm.nick.collectAsState()
+        val visible = remember(sections) { sections.filter { it.visible }.map { it.value }.toSet() }
+        val items = if (compact) Sections.phoneBar(phone, visible) else listOf(Destination.OVERVIEW) + sections.filter { it.visible }.map { it.value }
+        val current = Sections.resolve(destination, compact, visible)
+        val selected = if (current !in items && current in Sections.media) Destination.MEDIA else current
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         // Период показанных данных (не выбранный: расчёт нового занимает время) — по нему графики проигрывают появление.
         val shownPeriod by remember { vm.dashboard.map { it?.choice }.distinctUntilChanged() }.collectAsState(null)
         val actions = AppActions(
-            openSettings = { destination = Destination.SETTINGS }.takeIf { compact },
+            openProfile = { vm.nav.clear(); destination = Destination.PROFILE }.takeIf { compact },
+            nick = nick,
             isDark = dark,
             toggleTheme = { vm.toggleDark(dark) },
             openSearch = { vm.nav.open(Entity.Search()) },
@@ -144,27 +144,37 @@ fun YearbookApp(vm: AppViewModel) {
             isBackEnabled = compact && current != Destination.OVERVIEW,
             onBackCompleted = { destination = Destination.OVERVIEW },
         )
-        NavigationSuiteScaffold(
+        val open: (Destination) -> Unit = { destination = it; vm.nav.clear() }
+        Surface(color = MaterialTheme.colorScheme.background) {
+        NavigationSuiteScaffoldLayout(
             layoutType = layout,
-            navigationSuiteItems = {
-                items.forEach { d ->
-                    item(
-                        selected = d == current,
-                        onClick = { destination = d; vm.nav.clear() },
-                        icon = { Icon(d.icon, contentDescription = d.title) },
-                        label = { Text(d.title, maxLines = 1, softWrap = false) },
-                    )
+            navigationSuite = {
+                if (compact) NavigationSuite(layoutType = layout) {
+                    items.forEach { d ->
+                        item(
+                            selected = d == selected,
+                            onClick = { open(d) },
+                            icon = { Icon(d.icon, contentDescription = d.title) },
+                            label = { Text(d.title, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                } else {
+                    val data by vm.dataVersion.collectAsState()
+                    SideMenu(layout == NavigationSuiteType.NavigationDrawer, items, current, nick, remember(data) { vm.lastSyncAgo() }, open)
                 }
             },
         ) {
             // Edge-to-edge на Android: контент не должен заходить под статус-бар и вырез камеры.
             Surface(
                 color = MaterialTheme.colorScheme.background,
-                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                modifier = Modifier
+                    // Отступ под панель навигации уже учла она сама: иначе снизу (или слева) он сложился бы дважды.
+                    .consumeWindowInsets(WindowInsets.safeDrawing.only(if (layout == NavigationSuiteType.NavigationBar) WindowInsetsSides.Bottom else WindowInsetsSides.Start))
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
             ) {
                 // На сверхшироком экране содержимое центрируется: формы узкие, статистика шире.
                 val maxWidth = when (current) {
-                    Destination.SETTINGS -> 860.dp
+                    Destination.SETTINGS, Destination.PROFILE -> 860.dp
                     Destination.HABITS, Destination.GAMES -> 1500.dp
                     else -> 1400.dp
                 }
@@ -183,6 +193,7 @@ fun YearbookApp(vm: AppViewModel) {
                                 Destination.HABITS -> HabitsScreen(vm)
                                 Destination.WRAPPED -> WrappedScreen(vm, width)
                                 Destination.FRIENDS -> app.yearbook.ui.screens.FriendsScreen(vm, width)
+                                Destination.PROFILE -> app.yearbook.ui.screens.ProfileScreen(vm, compact, onOpen = open)
                                 Destination.SETTINGS -> SettingsScreen(vm, onBack = { destination = Destination.OVERVIEW }.takeIf { compact })
                             }
                         }
@@ -206,18 +217,19 @@ fun YearbookApp(vm: AppViewModel) {
                 }
             }
         }
+        }
     }
 }
 
-/** Значки верхней строки: тема и (на телефоне) настройки. */
+/** Значки верхней строки: поиск, тема и (на телефоне) профиль — из него открываются настройки и все разделы. */
 @Composable
-fun TopActions(showSettings: Boolean = true) {
+fun TopActions(showProfile: Boolean = true) {
     val a = LocalAppActions.current ?: return
     IconButton(onClick = a.openSearch) { Icon(AppIcons.Search, "Поиск по всему") }
     IconButton(onClick = a.toggleTheme) {
         Icon(if (a.isDark) AppIcons.ThemeLight else AppIcons.ThemeDark, if (a.isDark) "Светлая тема" else "Тёмная тема")
     }
-    if (showSettings) a.openSettings?.let { IconButton(onClick = it) { Icon(AppIcons.Settings, "Настройки") } }
+    if (showProfile) a.openProfile?.let { IconButton(onClick = it) { Avatar(a.nick, 28) } }
 }
 
 /** Сообщение о результате действия: успех — спокойным цветом с ✓, ошибка — красным. */
@@ -246,12 +258,12 @@ fun StatusMessage(text: String?, modifier: Modifier = Modifier) {
  * На телефоне — две строки (период + значки, затем стрелки и режим), чтобы ничего не сжималось.
  */
 @Composable
-fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (() -> Unit)? = null) {
+fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, extra: @Composable () -> Unit = {}) {
     val choice by vm.period.collectAsState()
     val dataStart by vm.dataStart.collectAsState()
     val canPrev = remember(choice, dataStart) { vm.isAvailable(choice.previous()) }
     val canNext = remember(choice, dataStart) { vm.isAvailable(choice.next()) }
-    val compact = LocalAppActions.current?.openSettings != null
+    val compact = LocalAppActions.current?.openProfile != null
     val prev = @Composable {
         IconButton(enabled = canPrev, onClick = { vm.setPeriod(choice.previous()) }) { if (canPrev) Icon(AppIcons.Back, "Предыдущий период") }
     }
@@ -269,7 +281,7 @@ fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (
                 Text(choice.label(), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 TopActions()
             }
-            Row(verticalAlignment = Alignment.CenterVertically) { prev(); modes(); next() }
+            Row(verticalAlignment = Alignment.CenterVertically) { prev(); modes(); next(); Spacer(Modifier.weight(1f)); extra() }
         }
     } else BoxWithConstraints(modifier.fillMaxWidth()) {
         val label = @Composable { m: Modifier ->
@@ -278,13 +290,14 @@ fun PeriodBar(vm: AppViewModel, modifier: Modifier = Modifier, onOpenSettings: (
         if (maxWidth < 460.dp) {
             Column(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) { prev(); label(Modifier.weight(1f)); next(); TopActions() }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) { modes() }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) { modes(); Spacer(Modifier.weight(1f)); extra() }
             }
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             prev()
             label(Modifier.weight(1f))
             modes()
             next()
+            extra()
             TopActions()
         }
     }

@@ -24,12 +24,12 @@ import kotlin.test.assertEquals
 
 class SocialTest {
 
-    private fun withServer(block: suspend ApplicationTestBuilder.() -> Unit) {
+    private fun withServer(board: NowBoard = NowBoard(), block: suspend ApplicationTestBuilder.() -> Unit) {
         val dir = Files.createTempDirectory("yearbook-relay").toFile()
         try {
             testApplication {
                 val accounts = AccountStore(File(dir, "accounts.db"))
-                application { relay(BlobStore(File(dir, "relay.db")), 1024 * 1024, accounts, true, SocialStore(File(dir, "accounts.db"))) }
+                application { relay(BlobStore(File(dir, "relay.db")), 1024 * 1024, accounts, true, SocialStore(File(dir, "accounts.db")), board) }
                 block()
             }
         } finally {
@@ -64,6 +64,40 @@ class SocialTest {
         assertEquals("two", read(alice)["blob"]!!.jsonPrimitive.content)
         assertEquals(null, read(bob)["blob"], "чужую запись не видно")
         assertEquals(HttpStatusCode.PayloadTooLarge, save(alice, 2, "x".repeat(200_000)))
+    }
+
+    @Test
+    fun nowIsSeenByFriendsOnlyAndExpires() {
+        var clock = 1_000_000L
+        withServer(NowBoard { clock }) {
+            val alice = client.register("alice")
+            val bob = client.register("bob")
+            suspend fun now(t: String) = client.get("/v1/now") { header("Authorization", "Bearer $t") }.bodyAsText()
+            suspend fun say(t: String, body: String) = client.put("/v1/now") { header("Authorization", "Bearer $t"); setBody(body) }.status
+
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/v1/now").status)
+            assertEquals(HttpStatusCode.Unauthorized, client.put("/v1/now") { setBody("{}") }.status)
+            assertEquals(HttpStatusCode.NoContent, say(bob, """{"game":{"n":"Deadlock"}}"""))
+            assertEquals("[]", now(alice), "не друг не видит")
+            client.post("/v1/friends") { header("Authorization", "Bearer $alice"); setBody("""{"nick":"bob"}""") }
+            assertEquals("[]", now(alice), "заявка ещё не дружба")
+            client.post("/v1/friends/alice/accept") { header("Authorization", "Bearer $bob") }
+
+            clock += 30_000
+            assertEquals("""[{"nick":"bob","ageMs":30000,"now":{"game":{"n":"Deadlock"}}}]""", now(alice))
+            assertEquals("[]", now(bob), "своё состояние в списке друзей не нужно")
+            clock += NowBoard.TTL_MS
+            assertEquals("[]", now(alice), "старое состояние не показывается")
+
+            say(bob, """{"music":{"n":"Song"}}""")
+            assertEquals(HttpStatusCode.NoContent, client.delete("/v1/now") { header("Authorization", "Bearer $bob") }.status)
+            assertEquals("[]", now(alice))
+            assertEquals(HttpStatusCode.BadRequest, say(bob, "[1]"))
+            assertEquals(HttpStatusCode.PayloadTooLarge, say(bob, "{\"x\":\"" + "a".repeat(MAX_NOW_BYTES) + "\"}"))
+            say(bob, "{}")
+            client.delete("/v1/friends/bob") { header("Authorization", "Bearer $alice") }
+            assertEquals("[]", now(alice), "после удаления из друзей не видно")
+        }
     }
 
     @Test

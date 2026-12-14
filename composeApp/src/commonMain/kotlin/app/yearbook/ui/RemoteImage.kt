@@ -3,6 +3,7 @@ package app.yearbook.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,8 @@ fun RemoteImage(
     modifier: Modifier = Modifier,
     shape: Shape = RectangleShape,
     contentScale: ContentScale = ContentScale.Crop,
+    /** Что показать, пока картинки нет: не загрузилась, ещё грузится или её не бывает. */
+    placeholder: @Composable BoxScope.() -> Unit = {},
 ) {
     var bmp by remember(url) { mutableStateOf(url?.let(ImageCache::get)) }
     LaunchedEffect(url) { if (url != null && bmp == null) bmp = ImageCache.load(vm.graph.http, url) }
@@ -56,6 +59,6 @@ fun RemoteImage(
     if (b != null) {
         Image(b, contentDescription, modifier.clip(shape), contentScale = contentScale)
     } else {
-        Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+        Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh), content = placeholder)
     }
 }

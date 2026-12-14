@@ -29,7 +29,7 @@ enum class FriendStatus(val wire: String) { FRIEND("friend"), INCOMING("incoming
 data class FriendRow(val nick: String, val status: FriendStatus, val since: Long, val profileUpdatedAt: Long?)
 
 /**
- * Друзья и открытые профили. Это единственные данные, которые сервер видит в открытом виде: профиль —
+ * Друзья и открытые профили. В открытом виде сервер видит только их и «Сейчас» ([NowBoard]): профиль —
  * сводка статистики, которую пользователь сам публикует для друзей (синхронизация остаётся E2E).
  * Дружба взаимная: заявка → подтверждение. Профиль отдаётся только подтверждённым друзьям.
  * Таблицы лежат в accounts.db рядом с аккаунтами.
@@ -168,16 +168,17 @@ private const val MAX_PENDING = 50
 private suspend fun ApplicationCall.text(): String? = runCatching { receiveText() }.getOrNull()
 private suspend fun ApplicationCall.ok(body: String) = respondText(body, ContentType.Application.Json)
 
-fun Route.social(accounts: AccountStore, social: SocialStore) {
-    suspend fun ApplicationCall.me(): Long? =
-        request.headers["Authorization"]?.removePrefix("Bearer ")?.trim()?.let(accounts::accountOf) ?: run { respond(HttpStatusCode.Unauthorized); null }
+/** Чей это запрос; без верного токена сам отвечает 401 и возвращает null. */
+internal suspend fun ApplicationCall.me(accounts: AccountStore): Long? =
+    request.headers["Authorization"]?.removePrefix("Bearer ")?.trim()?.let(accounts::accountOf) ?: run { respond(HttpStatusCode.Unauthorized); null }
 
+fun Route.social(accounts: AccountStore, social: SocialStore) {
     get("/v1/me") {
-        val me = call.me() ?: return@get
+        val me = call.me(accounts) ?: return@get
         call.ok(buildJsonObject { put("nick", social.nickOf(me)); put("profileUpdatedAt", social.profile(me)?.second) }.toString())
     }
     get("/v1/friends") {
-        val me = call.me() ?: return@get
+        val me = call.me(accounts) ?: return@get
         val arr = buildJsonArray {
             social.list(me).forEach { f ->
                 add(buildJsonObject { put("nick", f.nick); put("status", f.status.wire); put("since", f.since); put("profileUpdatedAt", f.profileUpdatedAt) })
@@ -186,7 +187,7 @@ fun Route.social(accounts: AccountStore, social: SocialStore) {
         call.ok(arr.toString())
     }
     post("/v1/friends") {
-        val me = call.me() ?: return@post
+        val me = call.me(accounts) ?: return@post
         val nick = call.text()?.let { t -> runCatching { Json.parseToJsonElement(t).jsonObject["nick"]?.jsonPrimitive?.contentOrNull }.getOrNull() }?.trim()
             ?: return@post call.respond(HttpStatusCode.BadRequest)
         // Круг узкий (свои люди), поэтому понятная ошибка «нет такого ника» полезнее, чем скрытие факта существования.
@@ -199,19 +200,19 @@ fun Route.social(accounts: AccountStore, social: SocialStore) {
         call.ok(buildJsonObject { put("nick", social.nickOf(other)); put("status", status.wire) }.toString())
     }
     post("/v1/friends/{nick}/accept") {
-        val me = call.me() ?: return@post
+        val me = call.me(accounts) ?: return@post
         val other = social.idOf(call.parameters["nick"].orEmpty()) ?: return@post call.respond(HttpStatusCode.NotFound)
         if (!social.accept(me, other)) return@post call.respond(HttpStatusCode.NotFound, "Заявки нет")
         call.respond(HttpStatusCode.NoContent)
     }
     delete("/v1/friends/{nick}") {
-        val me = call.me() ?: return@delete
+        val me = call.me(accounts) ?: return@delete
         val other = social.idOf(call.parameters["nick"].orEmpty()) ?: return@delete call.respond(HttpStatusCode.NotFound)
         social.remove(me, other)
         call.respond(HttpStatusCode.NoContent)
     }
     get("/v1/friends/{nick}/profile") {
-        val me = call.me() ?: return@get
+        val me = call.me(accounts) ?: return@get
         val other = social.idOf(call.parameters["nick"].orEmpty()) ?: return@get call.respond(HttpStatusCode.NotFound)
         if (!social.areFriends(me, other)) return@get call.respond(HttpStatusCode.Forbidden, "Вы не друзья")
         val (data, at) = social.profile(other) ?: return@get call.respond(HttpStatusCode.NotFound, "Профиль не опубликован")
@@ -219,7 +220,7 @@ fun Route.social(accounts: AccountStore, social: SocialStore) {
         call.ok(data)
     }
     put("/v1/profile") {
-        val me = call.me() ?: return@put
+        val me = call.me(accounts) ?: return@put
         val body = call.text() ?: return@put call.respond(HttpStatusCode.BadRequest)
         if (body.toByteArray().size > MAX_PROFILE_BYTES) return@put call.respond(HttpStatusCode.PayloadTooLarge)
         if (runCatching { Json.parseToJsonElement(body) as JsonObject }.isFailure) return@put call.respond(HttpStatusCode.BadRequest, "Нужен JSON-объект")
@@ -227,7 +228,7 @@ fun Route.social(accounts: AccountStore, social: SocialStore) {
         call.respond(HttpStatusCode.NoContent)
     }
     delete("/v1/profile") {
-        val me = call.me() ?: return@delete
+        val me = call.me(accounts) ?: return@delete
         social.deleteProfile(me)
         call.respond(HttpStatusCode.NoContent)
     }

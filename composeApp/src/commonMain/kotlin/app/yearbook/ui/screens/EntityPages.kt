@@ -62,6 +62,7 @@ fun EntityHost(vm: AppViewModel, width: WidthClass): Boolean {
         is Entity.Track -> TrackPage(vm, e.id, width)
         is Entity.Artist -> ArtistPage(vm, e.id, width)
         is Entity.Album -> AlbumPage(vm, e.id, width)
+        is Entity.Genre -> androidx.compose.runtime.key(e) { EntityScaffold(vm, "Жанр · ${e.name}") { GenreScreen(vm, e, width) } }
         is Entity.YtMatch -> androidx.compose.runtime.key(e) { EntityScaffold(vm, "Что это за трек?") { YtMatchScreen(vm, e.title, e.channel) } }
         is Entity.Movie -> MoviePage(vm, e, width)
         Entity.Gacha -> EntityScaffold(vm, "Крутки") { GachaScreen(vm, width) }

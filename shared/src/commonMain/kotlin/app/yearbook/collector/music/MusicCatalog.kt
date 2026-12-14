@@ -10,11 +10,14 @@ import app.yearbook.net.bool
 import app.yearbook.net.double
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
@@ -75,8 +78,20 @@ data class Lyrics(val plain: String?, val synced: String?, val instrumental: Boo
  */
 class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
 
+    private companion object {
+        /** Больше трёх — уже частности, по которым в жанр попадёт что угодно. */
+        const val GENRES_PER_ARTIST = 3
+    }
+
     private suspend fun fetch(url: String, vararg params: Pair<String, Any?>): JsonElement? {
-        val r = http.get(url) { params.forEach { (k, v) -> if (v != null) parameter(k, v) } }
+        suspend fun once() = http.get(url) {
+            params.forEach { (k, v) -> if (v != null) parameter(k, v) }
+            // Иначе Deezer называет жанры на языке страны, через которую идёт соединение.
+            header("Accept-Language", "en")
+        }
+        var r = once()
+        // MusicBrainz под нагрузкой отвечает 503 через раз — это «спросите чуть позже», а не отказ.
+        repeat(2) { if (r.status == HttpStatusCode.ServiceUnavailable) { delay(1_500); r = once() } }
         if (r.status == HttpStatusCode.NotFound) return null
         if (r.status.value !in 200..299) error("${r.status.value} ${url.substringAfter("://").substringBefore('/')}")
         return Json.parseToJsonElement(r.bodyAsText())
@@ -148,9 +163,26 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
         )
     }
 
+    /**
+     * Главные жанры исполнителя: MusicBrainz (голоса слушателей, подробно), а если его там нет — жанр альбома в Deezer.
+     * MusicBrainz перегружен — ошибка уходит наружу: лучше спросить позже, чем навсегда записать общее «Rock».
+     */
+    suspend fun genres(name: String, spotifyId: String?, isrcs: List<String>): List<String> {
+        delay(1_100) // правило MusicBrainz: не чаще раза в секунду
+        val mb = runCatching { musicBrainz(name, spotifyId, isrcs) }
+        currentCoroutineContext().ensureActive()
+        mb.exceptionOrNull()?.let { if (it.message?.startsWith("503") == true) throw it }
+        mb.getOrNull()?.takeIf { !it.onlyTags }?.genres?.take(GENRES_PER_ARTIST)?.map { it.first }?.takeIf { it.isNotEmpty() }?.let { return it }
+        val album = isrcs.firstOrNull()?.let { deezer("/track/isrc:$it") }?.get("album")?.get("id").long
+            ?: return mb.getOrThrow().let { emptyList() }
+        return deezer("/album/$album")?.get("genres")?.get("data").list.mapNotNull { it["name"].str }.take(GENRES_PER_ARTIST)
+    }
+
     private class Mb(
         val type: String?, val area: String?, val begin: String?, val end: String?, val disambiguation: String?,
         val members: List<BandMember>, val memberOf: List<String>, val genres: List<Pair<String, Int>>, val wikidata: String?,
+        /** Вместо жанров — свободные метки: среди них бывает что угодно, в статистику их не берём. */
+        val onlyTags: Boolean,
     )
 
     /** Артист MusicBrainz: по ссылке на Spotify, затем по ISRC трека и только потом по точному имени. */
@@ -195,7 +227,7 @@ class MusicCatalog(private val http: HttpClient, private val cache: MetaCache) {
         return Mb(
             full["type"].str, full["area"]["name"].str ?: full["country"].str,
             full["life-span"]["begin"].str, full["life-span"]["end"].str, full["disambiguation"].str?.ifBlank { null },
-            members, memberOf, genres, wikidata,
+            members, memberOf, genres, wikidata, onlyTags = full["genres"].list.isEmpty(),
         )
     }
 

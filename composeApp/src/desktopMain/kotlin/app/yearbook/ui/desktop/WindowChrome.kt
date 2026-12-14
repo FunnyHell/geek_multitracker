@@ -120,8 +120,8 @@ fun WindowInput(vm: AppViewModel, window: ComposeWindow, content: @Composable Bo
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 val files = (event.dragData() as? DragData.FilesList)?.readFiles().orEmpty()
                     .mapNotNull { runCatching { File(URI(it)) }.getOrNull() }
-                    .filter { it.isFile && it.extension.equals("json", true) }
-                files.forEach { f -> vm.importDroppedJson(f.name, f.readText()) }
+                    .filter { it.isFile && it.extension.lowercase() in listOf("json", "zip") }
+                files.forEach { f -> vm.importDropped(f.name) { f.inputStream().use { app.yearbook.ui.ExportFiles.read(f.name, it) } } }
                 return files.isNotEmpty()
             }
         }

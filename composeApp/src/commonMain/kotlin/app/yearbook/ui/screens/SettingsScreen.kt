@@ -78,7 +78,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) { Icon(AppIcons.Back, "Назад") }
             Text("Настройки", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            TopActions(showSettings = false)
+            TopActions(showProfile = false)
         }
         StatusMessage(message)
 
@@ -93,10 +93,9 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
             SettingField(vm, Settings.DEVICE_NAME, "Название (видно на других устройствах)")
         }
 
-        AccountCard(vm)
-
         SteamCard(vm)
         SpotifyCard(vm)
+        SpotifyExportCard(vm)
         MalCard(vm)
         MetadataCard(vm, secretField = { k, l -> SecretField(vm, k, l) }, settingField = { k, l -> SettingField(vm, k, l) })
         TmdbCard(vm, secretField = { k, l -> SecretField(vm, k, l) })
@@ -113,20 +112,6 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
 }
 
 /** Автозапуск, что делает крестик окна, уведомления о трее и новых программах. */
-@Composable
-private fun SectionsCard(vm: AppViewModel) {
-    val gacha by vm.gachaEnabled.collectAsState()
-    SectionCard("Дополнительные разделы") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Крутки")
-                EmptyHint("История молитв/прыжков/сигналов Genshin, Star Rail и ZZZ: пити, 50/50, гаранты.")
-            }
-            Switch(gacha, { vm.setGachaEnabled(it) })
-        }
-    }
-}
-
 @Composable
 private fun StartupCard(vm: AppViewModel) {
     var autostart by remember { mutableStateOf(vm.setting(Settings.AUTOSTART)?.toBooleanStrictOrNull() ?: true) }

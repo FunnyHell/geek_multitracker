@@ -122,7 +122,10 @@ fun CompareScreen(vm: AppViewModel, preselected: List<String>, width: WidthClass
             if (groups.isEmpty()) EmptyHint("Ни одна позиция не встречается в топах у двоих и больше.")
             groups.forEach { (title, cat, items) ->
                 Text(title, style = MaterialTheme.typography.titleSmall, color = CategoryColors.of(cat), modifier = Modifier.padding(top = 6.dp))
-                items.take(8).forEach { g -> GroupRow(g, color, p.size, if (title.startsWith("Жанры")) null else { { vm.openShared(g.name, g.ref) } }) }
+                items.take(8).forEach { g -> GroupRow(g, color, p.size, {
+                    if (title.startsWith("Жанры")) vm.nav.open(app.yearbook.ui.Entity.Genre(if (cat == ActivityCategory.GAMES) app.yearbook.domain.GenreDomain.GAME else app.yearbook.domain.GenreDomain.MUSIC, g.name))
+                    else vm.openShared(g.name, g.ref)
+                }) }
             }
         }
         Chronotypes(p, color)

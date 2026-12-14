@@ -171,7 +171,7 @@ fun MalDetailsPage(vm: AppViewModel, ref: MalRef, nav: MalNav, width: WidthClass
                     listOfNotNull(d.mediaType?.uppercase(), d.status, d.season ?: d.startDate?.take(4)).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { d.genres.forEach { AssistChip(onClick = {}, label = { Text(it) }) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { d.genres.forEach { AssistChip(onClick = { vm.nav.open(app.yearbook.ui.Entity.Genre(if (d.kind == MediaKind.ANIME) app.yearbook.domain.GenreDomain.ANIME else app.yearbook.domain.GenreDomain.MANGA, it)) }, label = { Text(it) }) } }
                 // Наличие в списке и добавление.
                 if (mine != null) {
                     Text(
@@ -337,10 +337,12 @@ fun GameInfoSection(vm: AppViewModel, gameId: String) {
     }
     if (g.imageUrl != null) RemoteImage(vm, g.imageUrl, g.title, Modifier.fillMaxWidth().widthIn(max = 640.dp).aspectRatio(460f / 215f), RoundedCornerShape(12.dp))
     SectionCard("Об игре") {
+        if (g.genres.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            g.genres.forEach { AssistChip(onClick = { vm.nav.open(app.yearbook.ui.Entity.Genre(app.yearbook.domain.GenreDomain.GAME, it)) }, label = { Text(it) }) }
+        }
         Facts(
             listOfNotNull(
                 g.platforms.takeIf { it.isNotEmpty() }?.let { "Платформы" to it.joinToString(", ") },
-                g.genres.takeIf { it.isNotEmpty() }?.let { "Жанры" to it.joinToString(", ") },
                 g.developers.takeIf { it.isNotEmpty() }?.let { "Разработчик" to it.joinToString(", ") },
                 g.publishers.takeIf { it.isNotEmpty() }?.let { "Издатель" to it.joinToString(", ") },
                 g.releaseDate?.let { "Выход" to it },

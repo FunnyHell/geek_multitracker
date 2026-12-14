@@ -93,7 +93,7 @@ import kotlin.math.sin
 private const val AUTO_ADVANCE_MS = 7_000
 
 /** Что умеют карточки: открыть сущность из топа (клик по строке не листает историю). */
-private class StoryActions(val openRanked: (StoryCard.Domain, Ranked) -> Unit, val openShared: (String, String?) -> Unit, val replay: () -> Unit)
+private class StoryActions(val openRanked: (StoryCard.Domain, Ranked) -> Unit, val openGenre: (StoryCard.Domain, String) -> Unit, val openShared: (String, String?) -> Unit, val replay: () -> Unit)
 
 @Composable
 fun WrappedScreen(vm: AppViewModel, width: WidthClass) {
@@ -135,6 +135,16 @@ fun WrappedScreen(vm: AppViewModel, width: WidthClass) {
                 StoryCard.Domain.ANIME, StoryCard.Domain.MANGA -> vm.nav.open(Entity.MalMedia(r.id))
                 else -> Unit
             }
+        },
+        openGenre = { d, name ->
+            paused = true
+            val domain = when (d) {
+                StoryCard.Domain.GAMES -> app.yearbook.domain.GenreDomain.GAME
+                StoryCard.Domain.ANIME -> app.yearbook.domain.GenreDomain.ANIME
+                StoryCard.Domain.MANGA -> app.yearbook.domain.GenreDomain.MANGA
+                else -> app.yearbook.domain.GenreDomain.MUSIC
+            }
+            vm.nav.open(Entity.Genre(domain, name))
         },
         openShared = { name, ref -> paused = true; vm.openShared(name, ref) },
         replay = { index = 0; paused = false },
@@ -407,7 +417,7 @@ private fun StoryContent(card: StoryCard, actions: StoryActions, live: Boolean) 
             val total = card.items.sumOf { it.valueMs }.coerceAtLeast(1)
             card.items.forEachIndexed { i, g ->
                 Reveal(1 + i, live) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.clickable { actions.openGenre(card.domain, g.name) }, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(g.name, color = Color.White, fontSize = (34 - i * 4).sp, fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         Text("${g.valueMs * 100 / total}%", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.titleSmall)
                     }

@@ -41,10 +41,10 @@ fun main() {
 
 private val SPACE = Regex("^[0-9a-f]{32}$")
 
-fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true, social: SocialStore? = null) {
+fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true, social: SocialStore? = null, board: NowBoard = NowBoard()) {
     routing {
         accounts?.let { accounts(it, registration) }
-        if (accounts != null && social != null) social(accounts, social)
+        if (accounts != null && social != null) { social(accounts, social); now(accounts, social, board) }
         post("/v1/spaces/{space}/blobs") {
             val space = call.parameters["space"].orEmpty()
             if (!SPACE.matches(space)) return@post call.respond(HttpStatusCode.BadRequest)

@@ -18,7 +18,14 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 
 ## Как устроен UI
 
-- Разделы — `enum Destination` в `ui/App.kt`. На телефоне меньше разделов, остальное — через сущности.
+- Разделы — `enum Destination` в `ui/App.kt`. Порядок и видимость разделов, нижняя панель телефона и плитки обзора — `ui/Layout.kt`
+  (`LayoutItem`, хранится в настройках устройства `ui.*`; неизвестные и новые пункты `decode` переживает). Меню и аватар — `ui/Shell.kt`.
+  Профиль (аккаунт, вход) — `ProfileScreen`: внизу слева, на телефоне вверху справа; в настройках его нет.
+- Время без удвоения — `analytics/TimeSplit.kt` (`TimeState`: занятие с музыкой или без, сумма состояний = реальное время).
+  Категории по отдельности (`totalsByCategory`) пересекаются, складывать их нельзя.
+- Фильтр по жанру и источнику — `ActivityData.narrow(ActivityFilter)` (`analytics/Narrow.kt`), в интерфейсе `rememberNarrowed` и `ui/Filters.kt`.
+  Страница жанра — `Entity.Genre`. Жанры артистов даёт `MusicGenreCollector` (MusicBrainz, Deezer), не Spotify.
+- Статус игры — `GameStatus`, лежит в `user_rating` с видом `GAME_STATUS`.
 - Страницы сущностей (игра, артист, друг, поиск…) — `sealed interface Entity` в `ui/Navigation.kt`,
   маршрутизация в `ui/screens/EntityPages.kt` через `EntityScaffold`. Открыть: `vm.nav.open(Entity.X(...))`.
 - Иконки — свои векторы в `ui/Icons.kt` (`AppIcons`), без material-icons.
@@ -46,6 +53,8 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
   Имена файлов релиза (`-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x64.*`, `-android.apk`) менять нельзя: по ним ищут установленные версии.
   Версия сборки — `BuiltInKeys.appVersion` из `-Pyearbook.versionName`; без параметра обновления не предлагаются, поэтому `installDesktop` запускать с ним.
   Проверка: `YEARBOOK_DATA_DIR` + `YEARBOOK_UPDATE_URL` (JSON в формате GitHub).
+- «Сейчас» у друзей: `NowPublisher` (`social/Now.kt`) шлёт состояние из демона, сервер держит его в памяти 3 минуты (`relay/Now.kt`, `/v1/now`).
+  Выключено по умолчанию. Состав менять вместе с текстом `NowSwitches` (`FriendsNow.kt`) и docs/SERVER.md.
 - Настройки устройства — `graph.settings[key]` (таблица `local_state`, ключи `setting:*`). Секреты — только в `CredentialVault`.
   Новый ключ или вход добавлять в `ConnectionSync.GROUPS`, чтобы он переносился на другие устройства; удалять — через `vm.disconnect`/`saveSecret(key, null)`.
 

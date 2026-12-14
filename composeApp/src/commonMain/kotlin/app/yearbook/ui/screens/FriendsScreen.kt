@@ -56,6 +56,7 @@ import app.yearbook.social.CommonItem
 import app.yearbook.social.Friend
 import app.yearbook.social.FriendStatus
 import app.yearbook.social.ProfileItem
+import app.yearbook.social.NowState
 import app.yearbook.social.ProfilePeriod
 import app.yearbook.social.SharedProfile
 import app.yearbook.social.commonItems
@@ -87,15 +88,6 @@ private fun ago(vm: AppViewModel, ms: Long): String {
     }
 }
 
-/** Первая буква ника в кружке — аватар без загрузки картинок. */
-@Composable
-private fun Initial(nick: String, size: Int = 36) {
-    val hue = (nick.lowercase().hashCode() and 0xffffff).let { Color(0xFF000000 or (it.toLong() and 0x7f7f7f) or 0x404040) }
-    Box(Modifier.size(size.dp).clip(CircleShape).background(hue), contentAlignment = Alignment.Center) {
-        Text(nick.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-    }
-}
-
 /** Друзья: свой профиль, заявки, список. Всё — на своём сервере Yearbook. */
 @Composable
 fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
@@ -113,6 +105,7 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
             version++
         }
     }
+    val now = rememberFriendsNow(vm)
     LaunchedEffect(version, social.available) {
         if (!social.available) return@LaunchedEffect
         runCatching { withContext(Dispatchers.Default) { social.friends() } }.onSuccess { friends = it }.onFailure { status = "Ошибка: ${it.message}" }
@@ -120,7 +113,7 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!social.available) {
             SectionCard("Друзья") {
-                EmptyHint("Друзья живут на вашем сервере Yearbook. Войдите в аккаунт: Настройки → «Аккаунт и синхронизация».")
+                EmptyHint("Друзья живут на вашем сервере Yearbook. Войдите в аккаунт или зарегистрируйтесь в профиле — он внизу слева, на телефоне — кружок вверху справа.")
             }
             return@Column
         }
@@ -144,6 +137,7 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
                 )
                 TextButton(enabled = !busy, onClick = { act { vm.publishProfile() } }) { Text("Обновить сейчас") }
             }
+            NowSwitches(vm)
         }
         SectionCard("Добавить друга") {
             var nick by remember { mutableStateOf("") }
@@ -174,7 +168,7 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
         if (incoming.isNotEmpty()) SectionCard("Заявки в друзья · ${incoming.size}") {
             incoming.forEach { f ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Initial(f.nick)
+                    app.yearbook.ui.Avatar(f.nick)
                     Text(f.nick, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                     Button(enabled = !busy, onClick = { act { social.accept(f.nick); "Теперь вы друзья с ${f.nick}" } }) { Text("Принять") }
                     TextButton(enabled = !busy, onClick = { act { social.remove(f.nick); "Заявка отклонена" } }) { Text("Отклонить") }
@@ -189,12 +183,12 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
                 }
             }
             if (mine.isEmpty()) EmptyHint("Пока никого. Отправьте заявку по нику — когда друг её примет, здесь появится сравнение статистики.")
-            mine.forEach { f -> FriendRow(vm, f, busy) { act { social.remove(f.nick); "${f.nick} удалён из друзей" } } }
+            mine.forEach { f -> FriendRow(vm, f, now.of(f.nick), busy) { act { social.remove(f.nick); "${f.nick} удалён из друзей" } } }
         }
         if (outgoing.isNotEmpty()) SectionCard("Ждут ответа") {
             outgoing.forEach { f ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Initial(f.nick, 30)
+                    app.yearbook.ui.Avatar(f.nick, 30)
                     Text(f.nick, Modifier.weight(1f))
                     Text("с ${ago(vm, f.since)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(enabled = !busy, onClick = { act { social.remove(f.nick); "Заявка отозвана" } }) { Text("Отозвать") }
@@ -206,17 +200,17 @@ fun FriendsScreen(vm: AppViewModel, width: WidthClass) {
 }
 
 @Composable
-private fun FriendRow(vm: AppViewModel, f: Friend, busy: Boolean, onRemove: () -> Unit) {
+private fun FriendRow(vm: AppViewModel, f: Friend, now: NowState?, busy: Boolean, onRemove: () -> Unit) {
     var confirm by remember(f.nick) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { vm.nav.open(Entity.Friend(f.nick)) }.padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Initial(f.nick)
+        app.yearbook.ui.Avatar(f.nick)
         Column(Modifier.weight(1f)) {
             Text(f.nick, style = MaterialTheme.typography.titleSmall)
-            Text(
-                f.profileUpdatedAt?.let { "статистика от ${ago(vm, it)}" } ?: "не делится статистикой",
+            if (now != null) NowLines(now) else Text(
+                f.profileUpdatedAt?.let { "статистика: ${ago(vm, it)}" } ?: "не делится статистикой",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -239,16 +233,18 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
     var mine by remember { mutableStateOf<SharedProfile?>(null) }
     var error by remember(nick) { mutableStateOf<String?>(null) }
     var key by rememberSaveable { mutableStateOf(SharedProfile.YEAR) }
+    val now = rememberFriendsNow(vm)
     LaunchedEffect(nick) {
         runCatching { withContext(Dispatchers.Default) { vm.graph.social.profile(nick) } }.onSuccess { theirs = it }.onFailure { error = it.message }
         mine = runCatching { vm.myProfile() }.getOrNull()
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Initial(nick, 52)
+            app.yearbook.ui.Avatar(nick, 52)
             Column(Modifier.weight(1f)) {
                 Text(nick, style = MaterialTheme.typography.headlineSmall)
-                theirs?.let { Text("статистика от ${ago(vm, it.updatedAt)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                theirs?.let { Text("статистика: ${ago(vm, it.updatedAt)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                now.of(nick)?.let { NowLines(it, onOpen = { i -> vm.openShared(i.name, i.ref) }) }
             }
         }
         val t = theirs
@@ -287,8 +283,12 @@ fun FriendPage(vm: AppViewModel, nick: String, width: WidthClass) {
         SectionCard("Общее") {
             if (common.isEmpty()) EmptyHint(if (mp == null) "Считаем вашу статистику…" else "Пересечений в топах за этот период нет.")
             common.forEach { (title, cat, items) ->
-                val linkable = !title.startsWith("Жанры")
-                CommonBlock(title, CategoryColors.of(cat), nick, items, if (linkable) { c -> vm.openShared(c.name, c.ref) } else null)
+                val genre = when (cat) {
+                    ActivityCategory.GAMES -> app.yearbook.domain.GenreDomain.GAME
+                    ActivityCategory.MUSIC -> app.yearbook.domain.GenreDomain.MUSIC
+                    else -> app.yearbook.domain.GenreDomain.ANIME
+                }.takeIf { title.startsWith("Жанры") }
+                CommonBlock(title, CategoryColors.of(cat), nick, items) { c -> if (genre != null) vm.nav.open(Entity.Genre(genre, c.name)) else vm.openShared(c.name, c.ref) }
             }
         }
         if (mp != null) Suggestions(nick, mp, tp, vm::openShared)

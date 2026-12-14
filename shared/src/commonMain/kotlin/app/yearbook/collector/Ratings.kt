@@ -6,7 +6,20 @@ import app.yearbook.sql.queryOne
 import app.yearbook.sync.SyncWriter
 
 /** Что оценивается: id сущности — mal_media.id для аниме и манги, game.id для игр. */
-enum class RatedKind { ANIME, MANGA, GAME }
+enum class RatedKind {
+    ANIME, MANGA, GAME,
+    /** Статус игры ([GameStatus.code] вместо оценки): та же таблица, поэтому синхронизируется и со старыми версиями. */
+    GAME_STATUS,
+}
+
+/** Что с игрой: ставит пользователь, сама программа статус не меняет. [code] хранится в базе — не переиспользовать. */
+enum class GameStatus(val code: Int, val title: String) {
+    PLAYING(1, "Играю"), COMPLETED(2, "Пройдена"), ON_HOLD(3, "Отложена"), DROPPED(4, "Брошена"), PLANNED(5, "В планах");
+
+    companion object {
+        fun of(code: Int?) = entries.firstOrNull { it.code == code }
+    }
+}
 
 /**
  * Свои оценки 1–10. Хранятся в локальной БД и синхронизируются между своими устройствами,

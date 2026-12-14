@@ -113,6 +113,9 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
             delay(2.minutes)
             while (isActive) { runCatching { checkAppUpdate() }; delay(60.minutes) }
         }
+        scope.launch(Dispatchers.IO) {
+            while (isActive) { runCatching { graph.nowPublisher.tick() }; delay(15.seconds) }
+        }
         val server = IpcServer(this, token)
         ipc = server
         return server.start()
@@ -163,10 +166,13 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
                     val sessions = if (browsers.isEmpty()) emptyList() else runCatching { host.mediaSessions() }.getOrNull()
                     val now = playback.resolve(windows.map { it.title }, browsers.isNotEmpty() && snap?.foregroundPid in browsers, sessions)
                     if (now == null) tracker.onStopped() else tracker.onPlaying(now.source, now.title, now.artist, album = now.album, trackSec = now.trackSec)
+                    val track = now?.takeIf { it.source == app.yearbook.collector.youtube.YtSource.YTM }
+                    graph.nowPublisher.music("ytm", track?.title, track?.artist)
                     delay(10.seconds)
                 }
             } finally {
                 tracker.onStopped()
+                graph.nowPublisher.music("ytm", null)
             }
         }
     }
@@ -186,7 +192,8 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         if (!graph.settings.flag(Settings.COLLECT_SPOTIFY_WINDOW, default = true)) return
         spotifyJob = scope.launch(Dispatchers.IO) {
             var last: String? = "\u0000"
-            while (isActive) {
+            try {
+              while (isActive) {
                 val snap = runCatching { probe.snapshot() }.getOrNull()
                 val pids = snap?.processes?.filter { it.name.equals("Spotify.exe", true) || it.name == "spotify" }?.map { it.pid }?.toSet().orEmpty()
                 val title = snap?.windows?.firstOrNull { it.pid in pids && it.title.isNotBlank() }?.title
@@ -194,7 +201,11 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
                     last = title
                     runCatching { collector.onWindowTitle(title) }
                 }
+                collector.playing.let { graph.nowPublisher.music("spotify", it?.second, it?.first) }
                 delay(4.seconds)
+              }
+            } finally {
+                graph.nowPublisher.music("spotify", null)
             }
         }
     }
@@ -262,6 +273,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
     suspend fun stop() {
         collectorsLock.withLock { stopCollectors() }
         processCollector.stop()
+        kotlinx.coroutines.withTimeoutOrNull(2.seconds) { runCatching { graph.nowPublisher.clear() } }
         ipc?.stop()
         sync.stopServer()
         scope.cancel()

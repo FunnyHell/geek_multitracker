@@ -61,6 +61,10 @@ class PeriodStats(
     val ytmTotalMs: Long = 0,
     val topYtmTracks: List<Ranked> = emptyList(),
     val topYtmArtists: List<Ranked> = emptyList(),
+    /** Реальное время по состояниям («только игры», «игры с музыкой»…): сумма равна [totalTrackedMs]. */
+    val byState: Map<TimeState, Long> = emptyMap(),
+    /** То же по месяцам, ключ — year * 100 + month. */
+    val byMonthState: Map<Int, Map<TimeState, Long>> = emptyMap(),
 )
 
 object StatsCalculator {
@@ -125,6 +129,9 @@ object StatsCalculator {
                 m[cat] = (m[cat] ?: 0L) + ms
             }
         }
+
+        val split = TimeSplit.split(categoryIntervals)
+        val byMonthState = TimeSplit.byMonth(split)
 
         // Музыка.
         val playsByTrack = data.plays.groupBy { it.trackId }
@@ -211,7 +218,7 @@ object StatsCalculator {
             byDay = byDay,
             byMonth = byMonth,
             peakDay = byDay.maxByOrNull { it.value }?.let { Calendar.fromEpochDay(it.key) to it.value },
-            peakMonth = byMonth.mapValues { it.value.values.sum() }.maxByOrNull { it.value }?.toPair(),
+            peakMonth = byMonthState.mapValues { it.value.values.sum() }.maxByOrNull { it.value }?.toPair(),
             soundtracks = soundtracks(data, gameUnions, topGames.take(5)),
             watchedMs = totals[ActivityCategory.MOVIES] ?: 0L,
             topWatched = data.watches.groupBy { it.itemId }.map { (id, r) ->
@@ -232,6 +239,8 @@ object StatsCalculator {
             topYtmArtists = data.videos.filter { it.source == "YTM" && it.channel != null }.groupBy { it.channel!!.removeSuffix(" - Topic") }.map { (a, r) ->
                 Ranked("ytma:$a", a, null, r.sumOf { it.interval.length }, r.size)
             }.sortedByDescending { it.valueMs },
+            byState = TimeSplit.totals(split),
+            byMonthState = byMonthState,
         )
     }
 

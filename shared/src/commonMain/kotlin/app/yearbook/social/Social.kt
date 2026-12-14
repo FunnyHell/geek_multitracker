@@ -294,6 +294,14 @@ class SocialService(private val account: AccountService) {
 
     suspend fun unpublish() { account.authed(HttpMethod.Delete, "/v1/profile") }
 
+    /** Показать друзьям, чем занят сейчас; null — убрать. Сервер забывает это сам через несколько минут. */
+    suspend fun putNow(state: NowState?) {
+        if (state == null) account.authed(HttpMethod.Delete, "/v1/now") else account.authed(HttpMethod.Put, "/v1/now", state.toJson())
+    }
+
+    /** Чем сейчас заняты друзья. */
+    suspend fun friendsNow(): List<FriendNow> = FriendNow.parse(account.authed(HttpMethod.Get, "/v1/now"))
+
     companion object {
         /** Делиться ли профилем с друзьями: по умолчанию нет. */
         const val SHARE = "social.share"

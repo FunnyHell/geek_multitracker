@@ -207,6 +207,34 @@ fun SpotifyCard(vm: AppViewModel) = OAuthCard(
     ),
 )
 
+/** История за прошлое: API Spotify отдаёт только последние 50 треков, остальное — из выгрузки данных. */
+@Composable
+fun SpotifyExportCard(vm: AppViewModel) {
+    val (message, run) = rememberRunner()
+    var help by remember { mutableStateOf(false) }
+    SectionCard("История Spotify за прошлое") {
+        EmptyHint("Yearbook видит музыку только с момента подключения. Всё, что было раньше, есть в выгрузке данных Spotify.")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = {
+                run {
+                    val texts = vm.platform.pickExport("Выгрузка Spotify: архив или StreamingHistory_music_*.json")
+                    if (texts.isEmpty()) "Файл не выбран" else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { vm.importSpotify(texts) }
+                }
+            }) { Text("Импорт выгрузки") }
+            TextButton(onClick = { help = !help }) { Text(if (help) "Скрыть" else "Как получить") }
+        }
+        if (help) {
+            Step(1, "Откройте страницу конфиденциальности Spotify и войдите")
+            LinkButton(vm, "Открыть страницу", "https://www.spotify.com/account/privacy/")
+            Step(2, "В разделе «Скачать данные» отметьте данные аккаунта (последний год) или расширенную историю (за всё время) и подтвердите запрос в письме")
+            Step(3, "Когда придёт ссылка, скачайте архив и выберите его здесь; распаковывать не нужно")
+            EmptyHint("Данные аккаунта обычно готовы за несколько дней, расширенная история — дольше.")
+            EmptyHint("Из архива читается только история прослушиваний. Повторный импорт не создаёт дублей. Обложки и жанры подтянутся постепенно.")
+        }
+        Status(message)
+    }
+}
+
 @Composable
 fun MalCard(vm: AppViewModel) = OAuthCard(
     vm, "MyAnimeList", "mal", Settings.MAL_CLIENT_ID, BuiltInKeys.malClientId,

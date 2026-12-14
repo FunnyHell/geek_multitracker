@@ -30,6 +30,9 @@ interface SpotifyApi {
     suspend fun currentlyPlaying(): NowPlaying?
     suspend fun artist(id: String): SpotifyArtistDetails
     suspend fun playlistName(id: String): String?
+    /** Полные данные трека по id и по названию; null — не нашлось. Нужны только для истории из выгрузки. */
+    suspend fun track(id: String): SpotifyTrack? = null
+    suspend fun findTrack(title: String, artist: String): SpotifyTrack? = null
 }
 
 /** Заголовок окна десктопного Spotify: «Артист - Трек» при воспроизведении, «Spotify…» на паузе. */
@@ -73,6 +76,7 @@ class SpotifyCollector(
     private val sql: SqlPort,
     private val nowMs: () -> Long,
     private val artistsPerRun: Int = 10,
+    private val stubsPerRun: Int = 40,
 ) : ActivityCollector {
 
     override val id = "spotify"
@@ -80,6 +84,7 @@ class SpotifyCollector(
 
     private var account: Pair<String, String>? = null
     private val writer: SyncWriter get() = ingest.writerForCollectors
+    private val history by lazy { SpotifyHistory(sql, writer, ingest::utcOffset, nowMs) }
 
     override fun leaseScopes() = listOfNotNull(account?.let { "spotify:${it.first}" })
 
@@ -109,7 +114,24 @@ class SpotifyCollector(
                 listOf(cursorKey, plays.last().playedAtMs.toString()),
             )
         }
+        completeExported()
         enrichArtists()
+    }
+
+    /** История из выгрузки знает только названия: добираем обложки, альбомы и исполнителей. */
+    private suspend fun completeExported() {
+        for (p in history.pending(stubsPerRun)) {
+            val full = try {
+                (if (p.spotifyId != null) api.track(p.spotifyId) else null) ?: api.findTrack(p.title, p.artist)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: app.yearbook.collector.RateLimitedException) {
+                throw e
+            } catch (_: Exception) {
+                return // поиск может быть закрыт для приложения; на саму историю это не влияет, повторим в следующий раз
+            }
+            if (full == null) history.missed(p) else history.resolved(p, upsertTrack(full, refresh = true))
+        }
     }
 
     private suspend fun recordConfirmed(accountId: String, t: SpotifyTiming.Timed) {
@@ -137,7 +159,11 @@ class SpotifyCollector(
 
     // ---------- Живое определение на десктопе ----------
 
+    @kotlin.concurrent.Volatile
     private var live: LivePlay? = null
+
+    /** Что звучит в Spotify на этом ПК прямо сейчас: (исполнитель, трек); на паузе — null. */
+    val playing: Pair<String, String>? get() = live?.takeIf { it.resumedAt != null }?.let { it.artist to it.track }
 
     private class LivePlay(val playId: String, val trackId: String, val artist: String, val track: String, var startedAt: Long, var accumulatedMs: Long, var resumedAt: Long?)
 
@@ -191,9 +217,9 @@ class SpotifyCollector(
 
     // ---------- Каталог ----------
 
-    private fun upsertTrack(t: SpotifyTrack): String {
+    private fun upsertTrack(t: SpotifyTrack, refresh: Boolean = false): String {
         val trackId = Ids.spotify("track", t.id)
-        if (sql.queryOne("SELECT 1 FROM track WHERE id = ?", listOf(trackId)) { 1 } != null) return trackId
+        if (!refresh && sql.queryOne("SELECT 1 FROM track WHERE id = ?", listOf(trackId)) { 1 } != null) return trackId
         writer.write {
             val albumId = t.album?.let { a ->
                 Ids.spotify("album", a.id).also { id ->

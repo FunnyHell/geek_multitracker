@@ -173,6 +173,7 @@ class AppGraph(
     /** Ключи внешних API: свой → встроенный → сервер. */
     val account by lazy { app.yearbook.account.AccountService(http, settings, vault) { identity.deviceId } }
     val social by lazy { app.yearbook.social.SocialService(account) }
+    val nowPublisher by lazy { app.yearbook.social.NowPublisher(sql, settings, identity.deviceId, clock::nowMs, { social.available }, social::putNow) }
     val keys by lazy {
         app.yearbook.keys.KeyProvider(vault) { k ->
             when (k) {
@@ -188,6 +189,7 @@ class AppGraph(
 
     val youtube by lazy { app.yearbook.collector.youtube.YouTubeStore(sql, writer, clock) }
     /** Распознавание треков YouTube Music. */
+    private val musicGenres by lazy { app.yearbook.collector.music.MusicGenreCollector(sql, writer, ingest, { music.genres(it.name, it.spotifyId, it.isrcs) }) }
     val ytMusic by lazy { app.yearbook.collector.youtube.YtMusicMatcher(sql, writer, { music.searchTracks(it) }, { music.trackDetails(it) }, clock::nowMs, { engine.replayMissing("yt_match") }) }
     val gacha by lazy { app.yearbook.collector.hoyo.GachaService(http, sql, writer) }
     val hoyolab by lazy { app.yearbook.collector.hoyo.HoyoLab(http, vault) }
@@ -224,6 +226,9 @@ class AppGraph(
         Calendar.localDate(now, clock.utcOffsetMinutes(now)).toString()
     }
 
+    /** Импорт выгрузки данных Spotify. */
+    val spotifyHistory by lazy { app.yearbook.collector.spotify.SpotifyHistory(sql, writer, { clock.utcOffsetMinutes(it).toLong() }, clock::nowMs) }
+
     /** Сведение локального списка с MAL. */
     fun malMerge() = app.yearbook.collector.mal.MalMerge(malApi(), ingest, sql)
 
@@ -239,6 +244,7 @@ class AppGraph(
         }
         malApi()?.let { add(MalCollector(it, ingest, sql)) }
         if (settings.flag(Settings.COLLECT_YOUTUBE, default = true)) add(ytMusic)
+        add(musicGenres)
         val sources = buildList<GameMetadataSource> {
             val igdbId = settings[Settings.IGDB_CLIENT_ID]?.ifBlank { null } ?: BuiltInKeys.igdbClientId
             val igdbSecret = vault.load(Settings.SECRET_IGDB)?.decodeToString()

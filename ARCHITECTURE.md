@@ -162,7 +162,7 @@ flowchart LR
 ### 4.3 Spotify
 
 - OAuth2 PKCE, scopes `user-read-recently-played user-read-currently-playing user-read-playback-state`.
-- **Ограничения Development Mode (с февраля 2026):** нужен Spotify Premium, один Client ID на разработчика, до 5 пользователей. Пакетный `GET /artists?ids=` удалён — жанры артистов берём по одному через `GET /artists/{id}` (кэш, лимит запросов в минуту, `genres_fetched_at`). У артистов и треков больше нет `popularity` и `followers`. `currently-playing` и `recently-played` по-прежнему доступны.
+- **Ограничения Development Mode (с февраля 2026):** нужен Spotify Premium, один Client ID на разработчика, до 5 пользователей. Пакетный `GET /artists?ids=` удалён — жанры артистов берём по одному через `GET /artists/{id}` (кэш, лимит запросов в минуту, `genres_fetched_at`). Сейчас Spotify отдаёт их пустыми, поэтому жанры добирает `MusicGenreCollector` из MusicBrainz и Deezer. У артистов и треков больше нет `popularity` и `followers`. `currently-playing` и `recently-played` по-прежнему доступны.
 - **Десктоп.** Детектор окна Spotify: при воспроизведении заголовок — «Артист – Трек», на паузе — просто «Spotify». API дёргается только при смене заголовка. Это даёт мгновенное начало и паузу при почти нулевом расходе квоты, и пишутся provisional-прослушивания.
 - **Источник истины — `recently-played`.** id = `UUIDv5(play:<account>:<played_at>)`. Provisional-строки сопоставляются по треку и окну времени, после чего гасятся.
 
@@ -294,7 +294,7 @@ flowchart TB
 - **Десктоп:** то же дерево Compose. Размер окна сохраняется, есть горячие клавиши (`Ctrl+1..5` — разделы, `Space` — старт/стоп таймера), правый клик — контекстные меню.
 - **Состояние:** `ViewModel` (lifecycle KMP) + `StateFlow`; запросы SQLDelight как `Flow` через `asFlow().mapToList(Dispatchers.IO)`.
 
-Разделы навигации: **Обзор** · **Игры** · **Музыка** · **Аниме и манга** · **Привычки** · **Итоги** · (настройки — в шапке или drawer).
+Разделы навигации: **Обзор** · **Игры** · **Музыка** · **Аниме** · **Манга** · **Кино** · **Крутки** · **Привычки** · **Итоги** · **Друзья**; порядок и видимость выбирает пользователь. Настройки и профиль — внизу меню, на телефоне профиль — вверху справа.
 
 ## 9. Аналитика, графики, Wrapped
 

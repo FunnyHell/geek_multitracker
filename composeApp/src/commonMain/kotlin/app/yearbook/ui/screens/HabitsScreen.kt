@@ -71,7 +71,7 @@ fun HabitsScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val scope = rememberCoroutineScope()
-    val phone = app.yearbook.ui.LocalAppActions.current?.openSettings != null
+    val phone = app.yearbook.ui.LocalAppActions.current?.openProfile != null
     var creating by remember { mutableStateOf(false) }
 
     AdaptiveListDetail(

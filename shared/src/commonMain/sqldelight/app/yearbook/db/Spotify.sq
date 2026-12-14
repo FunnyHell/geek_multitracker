@@ -86,6 +86,7 @@ CREATE TABLE playback_context (
 -- Подтверждённые (RECENTLY_PLAYED): id = UUIDv5("play:<account_id>:<played_at>") — идемпотентно на всех устройствах.
 -- Живые (LIVE, детектор окна + currently-playing): UUIDv7, is_provisional = 1; при приходе recently-played
 -- сопоставляются по track_id и времени, после чего provisional-строка помечается is_deleted.
+-- Из выгрузки данных Spotify (EXPORT): история за прошлое, см. SpotifyHistory.
 CREATE TABLE spotify_play (
     id TEXT NOT NULL PRIMARY KEY,
     device_id TEXT NOT NULL,

@@ -16,6 +16,8 @@ sealed interface Entity {
     data class Track(val id: String) : Entity
     data class Artist(val id: String) : Entity
     data class Album(val id: String) : Entity
+    /** Что слушали, во что играли или что смотрели в этом жанре. */
+    data class Genre(val domain: app.yearbook.domain.GenreDomain, val name: String) : Entity
     /** Выбор трека для названия из YouTube Music. */
     data class YtMatch(val title: String, val channel: String) : Entity
     /** Фильм или сериал TMDB. */
