@@ -109,11 +109,14 @@ interface Platform {
     suspend fun installUpdate(release: app.yearbook.update.AppRelease, progress: (Float) -> Unit) = Unit
 }
 
-/** Найденное общим поиском. */
 private val NoCondebug = kotlinx.coroutines.flow.MutableStateFlow(false)
 private val NoMatch = kotlinx.coroutines.flow.MutableStateFlow<app.yearbook.collector.deadlock.DlLogState?>(null)
 
-data class SearchHit(val entity: Entity, val title: String, val kind: String, val imageUrl: String?)
+/** Сколько находок каждого вида показывает общий поиск. */
+private const val SEARCH_LIMIT = 30
+
+/** Найденное общим поиском; [note] — пояснение к виду, у трека и альбома это исполнители. */
+data class SearchHit(val entity: Entity, val title: String, val kind: String, val imageUrl: String?, val note: String? = null)
 
 /** Строка сводки «Подключения»: что подключено и когда пришли последние данные. */
 data class ConnectionInfo(val name: String, val ok: Boolean, val text: String)
@@ -643,28 +646,29 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     }
 
 
-    /** Общий поиск по своим данным: игры, тайтлы, артисты, треки, альбомы, привычки. */
+    /** Общий поиск по всем своим данным: игры, тайтлы, исполнители, треки, альбомы, фильмы. Музыка — только прослушанная. */
     suspend fun searchLocal(query: String): List<SearchHit> = withContext(Dispatchers.Default) {
-        val q = "%" + query.trim().lowercase() + "%"
         if (query.isBlank()) return@withContext emptyList()
-        fun hits(sql: String, kind: String, make: (String) -> Entity) = graph.sql.query(sql, listOf(q)) {
-            SearchHit(make(it.string(0)!!), it.string(1)!!, kind, it.string(2))
-        }
-        hits("SELECT id, title, cover_url FROM game WHERE is_deleted = 0 AND merged_into_id IS NULL AND lower(title) LIKE ? LIMIT 20", "Игра") { Entity.Game(it) } +
-            graph.sql.query(
-                "SELECT id, title, image_url, kind FROM mal_media WHERE is_deleted = 0 AND (lower(title) LIKE ?1 OR lower(COALESCE(title_en, '')) LIKE ?1) LIMIT 20",
-                listOf(q),
-            ) { SearchHit(Entity.MalMedia(it.string(0)!!), it.string(1)!!, if (it.string(3) == "ANIME") "Аниме" else "Манга", it.string(2)) } +
-            hits("SELECT id, name, image_url FROM artist WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Исполнитель") { Entity.Artist(it) } +
-            hits(
-                "SELECT t.id, t.name, a.image_url FROM track t LEFT JOIN album a ON a.id = t.album_id WHERE t.is_deleted = 0 AND lower(t.name) LIKE ? LIMIT 20",
-                "Трек",
-            ) { Entity.Track(it) } +
-            hits("SELECT id, name, image_url FROM album WHERE is_deleted = 0 AND lower(name) LIKE ? LIMIT 20", "Альбом") { Entity.Album(it) } +
-            graph.sql.query(
-                "SELECT tmdb_id, title, poster_url, kind FROM watch_item WHERE is_deleted = 0 AND (lower(title) LIKE ?1 OR lower(COALESCE(original_title, '')) LIKE ?1) LIMIT 20",
-                listOf(q),
-            ) { SearchHit(Entity.Movie(it.long(0)!!, it.string(3) == "TV"), it.string(1)!!, if (it.string(3) == "TV") "Сериал" else "Фильм", it.string(2)) }
+        val q = query.trim()
+        // Сравнение — в Kotlin, а не LIKE: SQLite не приводит регистр русских букв.
+        fun <T> List<T>.found(text: (T) -> String, title: (T) -> String, hit: (T) -> SearchHit): List<SearchHit> =
+            filter { app.yearbook.analytics.textMatches(text(it), q) }
+                .sortedByDescending { title(it).startsWith(q, ignoreCase = true) }.take(SEARCH_LIMIT).map(hit)
+        fun rows(sql: String) = graph.sql.query(sql) { r -> List(5) { r.string(it) } }
+        fun List<List<String?>>.hits(hit: (List<String?>) -> SearchHit) = found({ "${it[1]} ${it[4].orEmpty()}" }, { it[1]!! }, hit)
+        val music = app.yearbook.analytics.MusicLibrary.load(graph.sql)
+        fun List<app.yearbook.analytics.MusicLibrary.Entry>.music(kind: String, open: (String) -> Entity) =
+            found({ it.title }, { it.item.name }) { SearchHit(open(it.item.id), it.item.name, kind, it.item.imageUrl, it.by.ifEmpty { null }) }
+
+        rows("SELECT id, title, cover_url, NULL, NULL FROM game WHERE is_deleted = 0 AND merged_into_id IS NULL")
+            .hits { SearchHit(Entity.Game(it[0]!!), it[1]!!, "Игра", it[2]) } +
+            rows("SELECT id, title, image_url, kind, title_en FROM mal_media WHERE is_deleted = 0")
+                .hits { SearchHit(Entity.MalMedia(it[0]!!), it[1]!!, if (it[3] == "ANIME") "Аниме" else "Манга", it[2]) } +
+            music.artists.music("Исполнитель") { Entity.Artist(it) } +
+            music.tracks.music("Трек") { Entity.Track(it) } +
+            music.albums.music("Альбом") { Entity.Album(it) } +
+            rows("SELECT CAST(tmdb_id AS TEXT), title, poster_url, kind, original_title FROM watch_item WHERE is_deleted = 0")
+                .hits { SearchHit(Entity.Movie(it[0]!!.toLong(), it[3] == "TV"), it[1]!!, if (it[3] == "TV") "Сериал" else "Фильм", it[2]) }
     }
 
     /** Стек открытых страниц (игра, тайтл, трек, артист…) поверх текущего раздела. */

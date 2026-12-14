@@ -52,8 +52,4 @@ fun <T> ListControls(
 }
 
 /** Совпадение по подстроке без учёта регистра и «ё». */
-fun matches(text: String, query: String): Boolean {
-    if (query.isBlank()) return true
-    fun n(s: String) = s.lowercase().replace('ё', 'е')
-    return n(query.trim()).split(' ').filter { it.isNotBlank() }.all { n(text).contains(it) }
-}
+fun matches(text: String, query: String): Boolean = app.yearbook.analytics.textMatches(text, query)

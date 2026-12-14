@@ -92,15 +92,19 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
         FunFactLine(dashboard?.facts, "music")
         val list: (Int) -> List<Ranked> = { i ->
             when (i) { 0 -> s.topArtists; 1 -> s.topTracks; 2 -> s.topAlbums; 3 -> s.topPlaylists; else -> s.musicGenres }
-                .filter { matches(it.name, musicQuery) }.sortedWith(musicSort.comparator).take(if (musicQuery.isBlank()) 25 else 100)
+                .sortedWith(musicSort.comparator).take(25)
         }
         ListControls(musicQuery, { musicQuery = it }, musicSorts, musicSort, { musicSortLabel = it.label }, placeholder = "Найти артиста, трек, альбом")
+        if (musicQuery.isNotBlank()) {
+            MusicSearch(vm, s, musicQuery, musicSort.comparator, color, ytColor)
+            return@Column
+        }
         if (width == WidthClass.COMPACT || width == WidthClass.MEDIUM) {
             SecondaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
                 tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                if (tab == 5) YtmLists(vm, s, ytColor, query = musicQuery)
+                if (tab == 5) YtmLists(vm, s.topYtmTracks, ytColor)
                 else {
                     val valueText: (Ranked) -> String = if (tab == 4) ({ r -> Fmt.hours(r.valueMs) }) else ::plays
                     RankList(list(tab), color, onOpen = musicOpener(vm, tab), valueText = valueText)
@@ -111,7 +115,7 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (hasPlays) SectionCard("Артисты") { RankList(list(0).take(10), color, onOpen = musicOpener(vm, 0), valueText = ::plays) }
                     if (hasPlays) SectionCard("Треки") { RankList(list(1).take(10), color, onOpen = musicOpener(vm, 1), valueText = ::plays) }
-                    if (hasYtm) SectionCard("YouTube Music, не распознано · ${Fmt.hours(s.ytmMs)}") { YtmLists(vm, s, ytColor, query = musicQuery, limit = 10) }
+                    if (hasYtm) SectionCard("YouTube Music, не распознано · ${Fmt.hours(s.ytmMs)}") { YtmLists(vm, s.topYtmTracks, ytColor, limit = 10) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (s.topAlbums.isNotEmpty()) SectionCard("Альбомы") { RankList(list(2).take(10), color, onOpen = musicOpener(vm, 2), valueText = ::plays) }
@@ -122,6 +126,52 @@ fun MusicScreen(vm: AppViewModel, width: WidthClass) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Поиск на вкладке «Музыка»: по всему, что вы слушали за всё время. Плейлисты, жанры и нераспознанное
+ * из YouTube Music считаются только за период, поэтому ищутся в нём.
+ */
+@Composable
+private fun MusicSearch(
+    vm: AppViewModel, s: app.yearbook.analytics.PeriodStats, query: String, order: Comparator<Ranked>,
+    color: androidx.compose.ui.graphics.Color, ytColor: androidx.compose.ui.graphics.Color,
+) {
+    val version by vm.dataVersion.collectAsState()
+    val library by androidx.compose.runtime.produceState<app.yearbook.analytics.MusicLibrary?>(null, version) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { app.yearbook.analytics.MusicLibrary.load(vm.graph.sql) }
+    }
+    val found = remember(library, query) { library?.search(query) }
+    if (found == null) { Loading(); return }
+    fun List<app.yearbook.analytics.MusicLibrary.Entry>.ranked() = map { it.item.copy(name = it.title) }
+    fun List<Ranked>.inPeriod() = filter { matches(it.name, query) }
+    val playlists = s.topPlaylists.inPeriod(); val genres = s.musicGenres.inPeriod(); val unknown = s.topYtmTracks.inPeriod()
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FoundSection("Артисты", "artists", query, found.artists.ranked(), order, color, musicOpener(vm, 0))
+        FoundSection("Треки", "tracks", query, found.tracks.ranked(), order, color, musicOpener(vm, 1))
+        FoundSection("Альбомы", "albums", query, found.albums.ranked(), order, color, musicOpener(vm, 2))
+        FoundSection("Плейлисты за период", "playlists", query, playlists, order, color, null)
+        if (genres.isNotEmpty()) SectionCard("Жанры за период") { RankList(genres, color) }
+        if (unknown.isNotEmpty()) SectionCard("YouTube Music, не распознано за период") { YtmLists(vm, unknown, ytColor, limit = 100) }
+        if (found.artists.isEmpty() && found.tracks.isEmpty() && found.albums.isEmpty() && playlists.isEmpty() && genres.isEmpty() && unknown.isEmpty()) {
+            EmptyHint("В вашей музыке ничего не найдено.")
+        } else EmptyHint("Артисты, треки и альбомы — за всё время, выбранный период на них не влияет.")
+    }
+}
+
+/** Раздел найденного: сначала первые строки, остальные — по кнопке. */
+@Composable
+private fun FoundSection(
+    title: String, key: String, query: String, items: List<Ranked>, order: Comparator<Ranked>,
+    color: androidx.compose.ui.graphics.Color, onOpen: ((Ranked) -> Unit)?,
+) {
+    if (items.isEmpty()) return
+    var all by remember(key, query) { mutableStateOf(false) }
+    val sorted = items.sortedWith(order)
+    SectionCard("$title · ${items.size}") {
+        RankList(if (all) sorted else sorted.take(10), color, onOpen = onOpen, valueText = ::plays)
+        if (!all && items.size > 10) TextButton(onClick = { all = true }) { Text("Показать все") }
     }
 }
 
@@ -149,9 +199,8 @@ private fun SourceSplit(spotifyMs: Long, ytmMs: Long) {
 
 /** Треки YouTube Music, которые не удалось опознать: нажатие — выбрать вручную. Распознанные — в общих списках. */
 @Composable
-private fun YtmLists(vm: AppViewModel, s: app.yearbook.analytics.PeriodStats, color: androidx.compose.ui.graphics.Color, query: String, limit: Int = 25) {
-    val tracks = s.topYtmTracks.filter { matches(it.name, query) }.take(limit)
-    RankList(tracks, color, onOpen = { vm.nav.open(Entity.YtMatch(it.id.substringBefore('\n'), it.id.substringAfter('\n'))) }) {
+private fun YtmLists(vm: AppViewModel, tracks: List<Ranked>, color: androidx.compose.ui.graphics.Color, limit: Int = 25) {
+    RankList(tracks.take(limit), color, onOpen = { vm.nav.open(Entity.YtMatch(it.id.substringBefore('\n'), it.id.substringAfter('\n'))) }) {
         Fmt.plural(it.count.toLong(), "раз", "раза", "раз") + " · " + Fmt.hours(it.valueMs)
     }
     EmptyHint("Нажмите на трек, чтобы выбрать его вручную. Остальное из YouTube Music уже в общих списках вместе со Spotify.")

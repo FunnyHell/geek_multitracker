@@ -67,7 +67,6 @@ object StatsCalculator {
     /** Оценка времени на главу манги (в UI помечается как оценка). */
     const val MANGA_MS_PER_CHAPTER: Long = 5 * 60_000L
     const val DEFAULT_EPISODE_SEC: Int = 24 * 60
-    private const val TOP = 10
 
     fun compute(data: ActivityData, todayEpochDay: Long? = null): PeriodStats {
         val categoryIntervals = HashMap<ActivityCategory, MutableList<Interval>>()
@@ -184,22 +183,22 @@ object StatsCalculator {
             totalTrackedMs = allUnion.sumOf { it.length },
             gamesTotalMs = totals[ActivityCategory.GAMES] ?: 0L,
             gamesActiveMs = gamesActive,
-            topGames = topGames.take(TOP * 5),
+            topGames = topGames,
             gameGenres = gameGenreAgg.toRanked(),
             unattributedSteamMs = unattributed,
             musicTotalMs = data.plays.sumOf { it.interval.length },
             playCount = data.plays.size,
-            topTracks = topTracks.take(TOP * 5),
-            topArtists = artistAgg.values.sortedByDescending { it.valueMs }.take(TOP * 5),
-            topAlbums = topAlbums.take(TOP * 5),
-            topPlaylists = topPlaylists.take(TOP),
+            topTracks = topTracks,
+            topArtists = artistAgg.values.sortedByDescending { it.valueMs },
+            topAlbums = topAlbums,
+            topPlaylists = topPlaylists,
             musicGenres = musicGenreAgg.toRanked(),
             animeEpisodes = animeRows.sumOf { it.deltaEpisodes },
             animeEstimatedMs = animeRows.sumOf { animeMs(it) },
             mangaChapters = mangaRows.sumOf { it.deltaChapters },
             mangaEstimatedMs = mangaRows.sumOf { mangaMs(it) },
-            topAnime = topAnime.take(TOP * 5),
-            topManga = topManga.take(TOP * 5),
+            topAnime = topAnime,
+            topManga = topManga,
             animeGenres = animeGenreAgg.toRanked(),
             mangaGenres = mangaGenreAgg.toRanked(),
             mangaApps = data.apps.filter { it.category == "MANGA" }.groupBy { it.appId }.map { (id, r) ->
@@ -217,11 +216,11 @@ object StatsCalculator {
             watchedMs = totals[ActivityCategory.MOVIES] ?: 0L,
             topWatched = data.watches.groupBy { it.itemId }.map { (id, r) ->
                 Ranked(id, r.first().title, r.first().posterUrl, r.sumOf { it.interval.length }, r.sumOf { it.episodes }.coerceAtLeast(r.size))
-            }.sortedByDescending { it.valueMs }.take(TOP * 5),
+            }.sortedByDescending { it.valueMs },
             videoMs = totals[ActivityCategory.VIDEO] ?: 0L,
             topChannels = data.videos.filter { it.source != "YTM" }.groupBy { it.channel ?: it.title }.map { (ch, r) ->
                 Ranked(ch, ch, null, r.sumOf { it.interval.length }, r.size)
-            }.sortedByDescending { it.valueMs }.take(TOP * 3),
+            }.sortedByDescending { it.valueMs },
             ytmMs = data.videos.filter { it.source == "YTM" }.sumOf { it.interval.length },
             ytmPlays = data.videos.count { it.source == "YTM" },
             ytmTotalMs = data.videos.filter { it.source == "YTM" }.sumOf { it.interval.length } + data.plays.filter { it.service == "YTM" }.sumOf { it.interval.length },
@@ -229,10 +228,10 @@ object StatsCalculator {
                 val (t, channel) = k
                 val artist = channel.removeSuffix(" - Topic").ifBlank { null }
                 Ranked("$t\n$channel", if (artist != null) "$t — $artist" else t, null, r.sumOf { it.interval.length }, r.size)
-            }.sortedByDescending { it.valueMs }.take(TOP * 3),
+            }.sortedByDescending { it.valueMs },
             topYtmArtists = data.videos.filter { it.source == "YTM" && it.channel != null }.groupBy { it.channel!!.removeSuffix(" - Topic") }.map { (a, r) ->
                 Ranked("ytma:$a", a, null, r.sumOf { it.interval.length }, r.size)
-            }.sortedByDescending { it.valueMs }.take(TOP * 3),
+            }.sortedByDescending { it.valueMs },
         )
     }
 
