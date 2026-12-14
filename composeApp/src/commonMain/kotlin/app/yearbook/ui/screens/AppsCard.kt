@@ -50,6 +50,7 @@ internal fun assignmentLabel(a: AppAssignment, habits: List<HabitItem>) = when (
 @Composable
 fun AppsCard(vm: AppViewModel) {
     val assignments by vm.appAssignments.collectAsState()
+    val labels by vm.trackedLabels.collectAsState()
     val habits by vm.habits.collectAsState()
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var query by remember { mutableStateOf("") }
@@ -77,14 +78,20 @@ fun AppsCard(vm: AppViewModel) {
             return@SectionCard
         }
         OutlinedTextField(query, { query = it }, label = { Text("Поиск") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        val filtered = list.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
+        val missing = assignments.keys.filter { p -> list.none { it.packageName == p } }.map { InstalledApp(it, labels[it] ?: it.removePrefix("exe:"), isGame = false) }
+        val filtered = (list + missing).filter { query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
         val tracked = filtered.filter { it.packageName in assignments }
-        val suggested = filtered.filter { it.packageName !in assignments && (it.isGame || it.isManga) }
-        val rest = filtered.filter { it.packageName !in assignments && !it.isGame && !it.isManga }
+        val running = filtered.filter { it.packageName !in assignments && it.running }
+        val suggested = filtered.filter { it.packageName !in assignments && !it.running && (it.isGame || it.isManga) }
+        val rest = filtered.filter { it.packageName !in assignments && !it.running && !it.isGame && !it.isManga }
 
         if (tracked.isNotEmpty()) {
             Text("Отслеживаются", style = MaterialTheme.typography.titleSmall)
             tracked.forEach { AppRow(vm, it, assignments[it.packageName] ?: AppAssignment.None, habits) }
+        }
+        if (running.isNotEmpty()) {
+            Text("Запущены сейчас", style = MaterialTheme.typography.titleSmall)
+            running.forEach { AppRow(vm, it, AppAssignment.None, habits) }
         }
         if (suggested.isNotEmpty()) {
             Text("Похоже на игры и читалки", style = MaterialTheme.typography.titleSmall)
@@ -96,6 +103,8 @@ fun AppsCard(vm: AppViewModel) {
             shown.forEach { AppRow(vm, it, AppAssignment.None, habits) }
             if (shown.size < rest.size) TextButton(onClick = { showAll = true }) { Text("Показать все (${rest.size})") }
         }
+        if (vm.platform.isDesktop) EmptyHint("Нет нужной программы? Запустите её и обновите список — она появится в «Запущены сейчас».")
+        OutlinedButton(onClick = { scan() }) { Text("Обновить список") }
         if (habits.isEmpty()) EmptyHint("Чтобы засчитывать время в привычку (например, Obsidian → «Заметки»), сначала создайте её в «Привычках».")
     }
 }

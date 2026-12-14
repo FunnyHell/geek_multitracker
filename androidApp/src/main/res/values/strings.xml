@@ -3,4 +3,12 @@
     <string name="widget_summary_desc">Сколько времени отслежено сегодня и за неделю</string>
     <string name="widget_habits_desc">Запуск и остановка таймеров привычек</string>
     <string name="widget_media_desc">Аниме и манга в процессе: +1 серия или глава</string>
+    <!-- Пример для списка виджетов -->
+    <string name="widget_summary_title">Сегодня</string>
+    <string name="widget_summary_big">3 ч 20 мин</string>
+    <string name="widget_summary_rows">Игры · 1 ч 30 мин\nАниме · 1 ч 5 мин\nМузыка · 45 мин</string>
+    <string name="widget_habits_title">Привычки</string>
+    <string name="widget_habits_rows">▶ Чтение\n▶ Гитара\n▶ Спорт</string>
+    <string name="widget_media_title">Смотрю и читаю</string>
+    <string name="widget_media_rows">Frieren · 12 из 28\nVinland Saga · 84 из 220\nOne Piece · 114</string>
 </resources>

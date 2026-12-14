@@ -135,6 +135,8 @@ data class InstalledApp(
     val isGame: Boolean,
     val isManga: Boolean = false,
     val detail: String? = null,
+    /** Не найдено среди установленных, но сейчас запущено (портативные программы, игры со своим лаунчером). */
+    val running: Boolean = false,
 )
 
 /** Что делать со временем в приложении. */
@@ -685,7 +687,13 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     val appAssignments = MutableStateFlow<Map<String, AppAssignment>>(emptyMap())
 
+    /** Названия отслеживаемых приложений: программу могли удалить или не найти, а отвязать её нужно уметь. */
+    val trackedLabels = MutableStateFlow<Map<String, String>>(emptyMap())
+
     fun refreshTrackedApps() = io {
+        trackedLabels.value = graph.sql.query("SELECT package_name, label FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0") {
+            it.string(0)!! to it.string(1)!!
+        }.toMap()
         appAssignments.value = graph.sql.query(
             "SELECT package_name, category, game_id, habit_id FROM tracked_app WHERE is_enabled = 1 AND is_deleted = 0",
         ) {
@@ -741,7 +749,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     val newApps = MutableStateFlow<List<InstalledApp>>(emptyList())
 
     fun checkNewApps() = io {
-        val apps = platform.installedApps().takeIf { it.isNotEmpty() } ?: return@io
+        val apps = platform.installedApps().filter { !it.running }.takeIf { it.isNotEmpty() } ?: return@io
         val known = graph.settings[Settings.KNOWN_APPS]
         if (known == null) {
             // Первый запуск: всё, что уже стоит, считаем знакомым — спрашиваем только о новом.

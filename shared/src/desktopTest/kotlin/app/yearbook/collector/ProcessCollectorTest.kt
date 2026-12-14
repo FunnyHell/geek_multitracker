@@ -32,6 +32,8 @@ class ProcessCollectorTest {
     fun presetsRecognizeHoyoverseAndKuroGames() {
         assertEquals("Genshin Impact", (recognize("GenshinImpact.exe") as Recognition.Game).label)
         assertEquals("Honkai: Star Rail", (recognize("StarRail.exe") as Recognition.Game).label)
+        assertEquals("Silver Palace", (recognize("SilverPalaceClient-Win64-Shipping.exe") as Recognition.Game).label, "путь игры Windows не отдаёт")
+        assertEquals("Petit Planet", (recognize("PetitPlanet.exe") as Recognition.Game).label)
         val wuwa = recognize("Client-Win64-Shipping.exe", "D:\\Games\\Wuthering Waves\\Wuthering Waves Game\\Client\\Binaries\\Win64\\Client-Win64-Shipping.exe")
         assertEquals("Wuthering Waves", (wuwa as Recognition.Game).label)
         // Тот же exe другой Unreal-игры не должен стать Wuthering Waves.
@@ -156,5 +158,24 @@ class ProcessCollectorTest {
         assertTrue(!collector.gameRunning)
         val kinds = sql.query("SELECT kind, habit_id, app_id FROM activity_session ORDER BY kind") { listOf(it.string(0), it.string(1), it.string(2)) }
         assertEquals(listOf(listOf<String?>("APP", null, "a2"), listOf<String?>("HABIT", habitId, null)), kinds)
+    }
+
+    @Test
+    fun recognizedGameIsNotCountedTwiceAndSharedLauncherIsIgnored() {
+        val sql = JdbcSqlPort.withSchema()
+        val writer = SyncWriter(sql, DeviceIdentity.load(sql) { 1L }) { 1L }
+        val ingest = Ingest(sql, writer, FixedOffsetClock(0) { 1L })
+        val silver = ingest.ensureGame(app.yearbook.ingest.GameKey("Silver Palace"))
+        val petit = ingest.ensureGame(app.yearbook.ingest.GameKey("Petit Planet"))
+        writer.write {
+            upsert("tracked_app", mapOf("id" to "a1", "package_name" to "exe:silverpalaceclient-win64-shipping.exe", "label" to "Silver Palace", "category" to "GAME", "is_enabled" to true, "game_id" to silver))
+            upsert("tracked_app", mapOf("id" to "a2", "package_name" to "exe:launcher.exe", "label" to "Petit Planet", "category" to "GAME", "is_enabled" to true, "game_id" to petit))
+        }
+        val collector = ProcessCollector(FakeProbe(), ingest, sql, { 1L })
+        collector.tick(ProcessSnapshot(
+            listOf(RunningProcess(1, "Launcher.exe", null), RunningProcess(2, "SilverPalaceClient.exe", null), RunningProcess(3, "SilverPalaceClient-Win64-Shipping.exe", null)),
+            listOf(WindowInfo(3, "SilverPalace  ")), 3, 0,
+        ))
+        assertEquals(listOf(silver), sql.query("SELECT game_id FROM activity_session") { it.string(0)!! })
     }
 }

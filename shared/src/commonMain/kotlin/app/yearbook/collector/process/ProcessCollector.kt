@@ -65,6 +65,7 @@ class ProcessCollector(
             ingest.openSession(SessionKind.GAME, SessionSource.PROCESS, now, gameId = gameId, rawLabel = g.label)
         }
         if (apps.isNotEmpty()) {
+            val gamePids = seen.flatMapTo(HashSet()) { it.pids }
             val known = seen.mapTo(HashSet()) { it.key }
             snapshot.processes.groupBy { it.name.lowercase() }.forEach { (exe, procs) ->
                 val app = apps[exe] ?: return@forEach
@@ -72,6 +73,8 @@ class ProcessCollector(
                 // Игра, выбранная вручную: ключ — id игры, так что пресет и ручной выбор не дают двух сессий.
                 val key = app.gameId ?: "app:${app.id}"
                 if (key in known) return@forEach
+                // Игру уже узнали сами (пресет, Steam): ручной выбор той же игры не должен посчитать её дважды.
+                if (app.gameId != null && pids.any { it in gamePids }) return@forEach
                 known += key
                 seen += Seen(key, pids, isGame = app.gameId != null) {
                     when {
@@ -122,7 +125,7 @@ class ProcessCollector(
             "SELECT id, package_name, label, game_id, habit_id FROM tracked_app " +
                 "WHERE is_enabled = 1 AND is_deleted = 0 AND package_name LIKE '${DESKTOP_PREFIX}%'",
         ) { it.string(1)!!.removePrefix(DESKTOP_PREFIX).lowercase() to DesktopApp(it.string(0)!!, it.string(2)!!, it.string(3), it.string(4)) }
-            .toMap()
+            .toMap() - Presets.GENERIC_LAUNCHER
     }
 
     companion object {

@@ -78,6 +78,17 @@
                 android:value="Пользовательский таймер привычки: показывает идущий отсчёт и позволяет остановить его из шторки." />
         </service>
 
+        <!-- Вид виджета: открывает лаунчер, долгое нажатие на виджет → «Настроить». -->
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="Вид виджета"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Виджеты рабочего стола (Glance). -->
         <receiver
             android:name=".widget.SummaryWidgetReceiver"

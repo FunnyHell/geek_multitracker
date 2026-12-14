@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Пример виджета для системного списка виджетов. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_summary_title" android:textColor="#FFA9B0BA" android:textSize="12sp" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_summary_big" android:textColor="#FFE8EAED" android:textSize="24sp" android:textStyle="bold" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_summary_rows" android:textColor="#FFE8EAED" android:textSize="14sp" android:lineSpacingExtra="8dp" android:layout_marginTop="6dp" />
+</LinearLayout>

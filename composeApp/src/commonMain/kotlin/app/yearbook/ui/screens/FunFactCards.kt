@@ -31,7 +31,7 @@ private fun rememberFactPicker(facts: List<FunFact>): Pair<FunFact?, () -> Unit>
 
 /** Карточка «А знаете ли вы» для обзора. */
 @Composable
-internal fun FunFactCard(facts: List<FunFact>, modifier: Modifier = Modifier) {
+internal fun FunFactCard(facts: List<FunFact>, modifier: Modifier = Modifier.fillMaxWidth()) {
     val (fact, next) = rememberFactPicker(facts)
     fact ?: return
     SectionCard("А знаете ли вы", modifier) {

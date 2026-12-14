@@ -2,13 +2,20 @@ package app.yearbook.android.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
 import androidx.glance.Button
+import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
@@ -21,6 +28,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -47,6 +55,7 @@ import app.yearbook.domain.ActivityCategory
 import app.yearbook.domain.MalListStatus
 import app.yearbook.domain.MediaKind
 import app.yearbook.ui.Fmt
+import app.yearbook.ui.theme.Palette
 import app.yearbook.ui.theme.CategoryColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,23 +75,46 @@ suspend fun refreshWidgets(context: Context) {
     runCatching { MediaWidget().updateAll(context) }
 }
 
+/** Вид и цвета этого виджета. Читаются из его состояния внутри композиции: после настройки он перерисуется сразу. */
+private class Look(val style: WidgetStyle, val colors: WidgetColors) {
+    fun sp(size: Int) = (size * style.text / 100f).sp
+}
+
+private val LocalLook = staticCompositionLocalOf<Look> { error("Вид виджета не задан") }
+
 @Composable
 private fun Card(content: @Composable () -> Unit) {
-    Box(
-        GlanceModifier.fillMaxSize().background(GlanceTheme.colors.widgetBackground).cornerRadius(20.dp).padding(14.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-    ) { content() }
+    val style = WidgetStyle.of(currentState<Preferences>())
+    val context = LocalContext.current
+    val look = remember(style, context) { Look(style, WidgetColors(context, style)) }
+    CompositionLocalProvider(LocalLook provides look) {
+        Box(
+            GlanceModifier.fillMaxSize().background(look.colors.background).cornerRadius(style.radius.dp).padding(14.dp)
+                .clickable(actionStartActivity<MainActivity>()),
+        ) { content() }
+    }
 }
 
 @Composable
-private fun Title(text: String) = Text(text, style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp))
+private fun Title(text: String) = Text(text, style = TextStyle(color = LocalLook.current.colors.dim, fontSize = LocalLook.current.sp(12)))
 
+/** Заголовок виджета — его можно убрать. */
+@Composable
+private fun Header(text: String) { if (LocalLook.current.style.title) Title(text) }
+
+/** Крупное число красится в цвет выбранной палитры: иначе у сводки её не видно. */
 @Composable
 private fun Body(text: String, bold: Boolean = false, size: Int = 14) = Text(
     text,
     maxLines = 1,
-    style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal),
+    style = TextStyle(color = LocalLook.current.run { if (size > 14 && style.palette != Palette.DYNAMIC) colors.accent else colors.text }, fontSize = LocalLook.current.sp(size), fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal),
 )
+
+@Composable
+private fun Action(text: String, onClick: Action) {
+    val c = LocalLook.current.colors
+    Button(text, onClick = onClick, colors = ButtonDefaults.buttonColors(c.accent, c.onAccent), style = TextStyle(fontSize = LocalLook.current.sp(14)))
+}
 
 // ---------------------------------------------------------------- Сегодня / неделя
 
@@ -97,7 +129,7 @@ private fun summary(context: Context): Summary {
     val week = StatsCalculator.compute(g.analytics.load(Period(dayStart - 6 * Calendar.DAY_MS, dayStart + Calendar.DAY_MS, "week", offset)))
     return Summary(
         today.totalTrackedMs, week.totalTrackedMs,
-        today.totalsByCategory.filterValues { it > 0 }.toList().sortedByDescending { it.second }.take(4),
+        today.totalsByCategory.filterValues { it > 0 }.toList().sortedByDescending { it.second }.take(WidgetStyle.MAX_ROWS),
     )
 }
 
@@ -108,20 +140,23 @@ class SummaryWidget : GlanceAppWidget() {
             GlanceTheme {
                 Card {
                     Column(GlanceModifier.fillMaxSize()) {
-                        Title("Сегодня")
+                        Header("Сегодня")
                         Body(if (s == null) "—" else Fmt.hours(s.today), bold = true, size = 24)
                         Spacer(GlanceModifier.height(6.dp))
-                        s?.top?.forEach { (c, ms) ->
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
-                                Box(GlanceModifier.size(8.dp).cornerRadius(2.dp).background(ColorProvider(CategoryColors.of(c)))) {}
-                                Spacer(GlanceModifier.width(6.dp))
-                                Text(Fmt.category(c), modifier = GlanceModifier.defaultWeight(), style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp))
-                                Text(Fmt.hours(ms), style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp))
+                        // Своя колонка: Glance рисует не больше 10 элементов в одной, и итог внизу пропал бы.
+                        Column {
+                            s?.top?.take(LocalLook.current.style.rows)?.forEach { (c, ms) ->
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
+                                    Box(GlanceModifier.size(8.dp).cornerRadius(2.dp).background(ColorProvider(CategoryColors.of(c)))) {}
+                                    Spacer(GlanceModifier.width(6.dp))
+                                    Text(Fmt.category(c), modifier = GlanceModifier.defaultWeight(), maxLines = 1, style = TextStyle(color = LocalLook.current.colors.text, fontSize = LocalLook.current.sp(13)))
+                                    Text(Fmt.hours(ms), style = TextStyle(color = LocalLook.current.colors.dim, fontSize = LocalLook.current.sp(13)))
+                                }
                             }
                         }
                         if (s != null && s.top.isEmpty()) Title("Пока ничего не отмечено")
                         Spacer(GlanceModifier.defaultWeight())
-                        Title(if (s == null) "" else "За 7 дней: ${Fmt.hours(s.week)}")
+                        if (s != null && LocalLook.current.style.week) Title("За 7 дней: ${Fmt.hours(s.week)}")
                     }
                 }
             }
@@ -141,7 +176,7 @@ private fun habitRows(context: Context): List<HabitRow> {
     val g = graph(context)
     val running = g.habits.runningTimers().associateBy { it.habitId }
     return g.sql.query(
-        "SELECT id, name, color_argb FROM habit WHERE is_deleted = 0 AND is_archived = 0 AND unit = 'TIME' ORDER BY sort_order, name LIMIT 5",
+        "SELECT id, name, color_argb FROM habit WHERE is_deleted = 0 AND is_archived = 0 AND unit = 'TIME' ORDER BY sort_order, name LIMIT ${WidgetStyle.MAX_ROWS}",
     ) { HabitRow(it.string(0)!!, it.string(1)!!, it.long(2)!!, null, null) }
         .map { h -> running[h.id]?.let { h.copy(runningSession = it.sessionId, startedAt = it.startedAt) } ?: h }
 }
@@ -167,9 +202,9 @@ class HabitsWidget : GlanceAppWidget() {
             GlanceTheme {
                 Card {
                     Column(GlanceModifier.fillMaxSize()) {
-                        Title("Привычки")
+                        Header("Привычки")
                         if (rows.isEmpty()) Body("Создайте привычку с учётом времени")
-                        rows.forEach { h ->
+                        rows.take(LocalLook.current.style.rows).forEach { h ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth().padding(vertical = 3.dp)) {
                                 Box(GlanceModifier.size(10.dp).cornerRadius(5.dp).background(ColorProvider(Color(h.color)))) {}
                                 Spacer(GlanceModifier.width(8.dp))
@@ -180,9 +215,9 @@ class HabitsWidget : GlanceAppWidget() {
                                         Title("идёт с $hm")
                                     }
                                 }
-                                Button(
+                                Action(
                                     if (h.runningSession != null) "■ Стоп" else "▶ Старт",
-                                    onClick = actionRunCallback<ToggleHabitAction>(actionParametersOf(habitKey to h.id)),
+                                    actionRunCallback<ToggleHabitAction>(actionParametersOf(habitKey to h.id)),
                                 )
                             }
                         }
@@ -205,7 +240,7 @@ private fun inProgress(context: Context): List<MalListItem> {
     val local = g.malListOffline()
     return (local.list(MediaKind.ANIME).filter { it.status == MalListStatus.WATCHING } +
         local.list(MediaKind.MANGA).filter { it.status == MalListStatus.READING })
-        .sortedByDescending { it.updatedAtMs }.take(4)
+        .sortedByDescending { it.updatedAtMs }.take(WidgetStyle.MAX_ROWS)
 }
 
 class PlusOneAction : ActionCallback {
@@ -229,9 +264,9 @@ class MediaWidget : GlanceAppWidget() {
             GlanceTheme {
                 Card {
                     Column(GlanceModifier.fillMaxSize()) {
-                        Title("Смотрю и читаю")
+                        Header("Смотрю и читаю")
                         if (items.isEmpty()) Body("Нет тайтлов в процессе")
-                        items.forEach { m ->
+                        items.take(LocalLook.current.style.rows).forEach { m ->
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth().padding(vertical = 3.dp)) {
                                 Column(GlanceModifier.defaultWeight()) {
                                     Body(m.title)
@@ -239,7 +274,7 @@ class MediaWidget : GlanceAppWidget() {
                                     val total = if (m.kind == MediaKind.ANIME) m.totalEpisodes else m.totalChapters
                                     Title("$unit ${m.progress}${total?.let { " из $it" } ?: ""}")
                                 }
-                                Button("+1", onClick = actionRunCallback<PlusOneAction>(actionParametersOf(mediaKey to m.mediaId, kindKey to m.kind.name)))
+                                Action("+1", actionRunCallback<PlusOneAction>(actionParametersOf(mediaKey to m.mediaId, kindKey to m.kind.name)))
                             }
                         }
                     }

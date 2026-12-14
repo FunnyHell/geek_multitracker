@@ -28,6 +28,10 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Статус игры — `GameStatus`, лежит в `user_rating` с видом `GAME_STATUS`.
 - Страницы сущностей (игра, артист, друг, поиск…) — `sealed interface Entity` в `ui/Navigation.kt`,
   маршрутизация в `ui/screens/EntityPages.kt` через `EntityScaffold`. Открыть: `vm.nav.open(Entity.X(...))`.
+- Игры на ПК узнаёт `Presets` (имя exe; путь у игр с античитом Windows не отдаёт). Список «Приложения» — `InstalledAppsScanner`:
+  у игры со своим лаунчером ищет в его папке саму игру (`findGame`), плюс запущенные программы с окном. Общий `launcher.exe` не отслеживается.
+- Виджеты Android — `androidApp/.../widget`: вид каждого (`WidgetStyle`) лежит в его состоянии Glance, настройка — `WidgetConfigActivity`
+  (долгое нажатие → «Настроить»), превью рисует сам виджет через `runComposition`. В одной колонке Glance не больше 10 элементов.
 - Иконки — свои векторы в `ui/Icons.kt` (`AppIcons`), без material-icons.
 - Общие элементы: `SectionCard`, `EmptyHint`, `StatusMessage`, `RankList` (charts), `Fmt` (часы, даты, падежи: `Fmt.plural`),
   `CategoryColors.of(...)`, `NumberStyle`.
@@ -100,7 +104,7 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
   `deploy/.env` и ключи. Не выводить значения секретов в лог (пароль подписи лежит в `local.properties`).
   Секреты CI: `YEARBOOK_KEYSTORE_BASE64`, `YEARBOOK_SIGNING_PASSWORD`, `YEARBOOK_SPOTIFY_CLIENT_ID`, `YEARBOOK_MAL_CLIENT_ID`.
 - Встроенные Client ID попадают в сборку через `generateBuiltInKeys` (из `local.properties` или переменных окружения).
-- Ветка `main`, push — только когда пользователь попросил.
+- Новая работа — в ветке `dev`, в `main` она попадает после обкатки. Слияние и push — только когда пользователь попросил.
 - Новые поля профиля для друзей — `ProfilePeriod` в `shared/.../social/Social.kt`. Старые клиенты должны читать новые
   профили: у новых полей нужны значения по умолчанию, JSON парсится мягко. Что уходит друзьям, перечислено в тексте
   переключателя «Делиться» (`FriendsScreen.kt`) и в docs/SERVER.md. При изменении состава обновлять оба места.

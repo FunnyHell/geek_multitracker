@@ -24,16 +24,25 @@ object Presets {
         addAll(exe("hsr", "Honkai: Star Rail", "StarRail.exe"))
         addAll(exe("zzz", "Zenless Zone Zero", "ZenlessZoneZero.exe"))
         addAll(exe("hi3", "Honkai Impact 3rd", "BH3.exe"))
+        addAll(exe("petit", "Petit Planet", "PetitPlanet.exe"))
+        // Античит прячет путь к файлу, поэтому только по имени. Первый exe живёт, пока идёт игра.
+        addAll(exe("silver", "Silver Palace", "SilverPalaceClient-Win64-Shipping.exe", "SilverPalaceClient.exe"))
         // Wuthering Waves запускает типовой для Unreal "Client-Win64-Shipping.exe" — различаем по пути.
         add(path("wuwa", "Wuthering Waves", "**/Wuthering Waves*/**/Client-Win64-Shipping.exe"))
         add(path("pgr", "Punishing: Gray Raven", "**/Punishing Gray Raven*/**/PGR.exe"))
     }
 
+    /**
+     * Имя без примет: такой exe есть у десятка разных программ, и по нему не понять, что запущено.
+     * Отслеживать его нельзя — время лаунчера одной игры досталось бы другой.
+     */
+    const val GENERIC_LAUNCHER = "launcher.exe"
+
     /** Процессы, которые никогда не считаются игрой (лаунчеры, оверлеи, служебные). */
     val ignored: Set<String> = setOf(
         "steam.exe", "steam", "steamwebhelper.exe", "steamwebhelper", "steamservice.exe", "gameoverlayui.exe",
         "unitycrashhandler64.exe", "unitycrashhandler32.exe", "crashreportclient.exe", "easyanticheat.exe",
-        "easyanticheat_eos.exe", "launcher.exe", "hoyoplay.exe", "epicgameslauncher.exe", "explorer.exe",
+        "easyanticheat_eos.exe", GENERIC_LAUNCHER, "hoyoplay.exe", "epicgameslauncher.exe", "explorer.exe",
         "wineserver", "wine64-preloader", "wine-preloader", "services.exe", "winedevice.exe", "plugplay.exe",
         "rpcss.exe", "conhost.exe", "start.exe",
     )
