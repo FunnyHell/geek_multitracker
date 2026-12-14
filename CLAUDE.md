@@ -26,7 +26,8 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
   Категории по отдельности (`totalsByCategory`) пересекаются, складывать их нельзя.
 - Фильтр по жанру и источнику — `ActivityData.narrow(ActivityFilter)` (`analytics/Narrow.kt`), в интерфейсе `rememberNarrowed` и `ui/Filters.kt`.
   Страница жанра — `Entity.Genre`. Жанры артистов даёт `MusicGenreCollector` (MusicBrainz, Deezer), не Spotify.
-- Крутки — `collector/hoyo/Gacha.kt`. Silver Palace вводится вручную (`HoyoGame.manual`): ссылка на историю одноразовая, её тратит сама игра.
+- Крутки — `collector/hoyo/Gacha.kt`. Silver Palace там нет: ссылка на историю одноразовая (её тратит сама игра, подпись — секретом игры),
+  а ответы на диск не попадают. Добавлять, только если найдётся способ без вмешательства в игру.
 - Статус игры — `GameStatus`, лежит в `user_rating` с видом `GAME_STATUS`.
 - Страницы сущностей (игра, артист, друг, поиск…) — `sealed interface Entity` в `ui/Navigation.kt`,
   маршрутизация в `ui/screens/EntityPages.kt` через `EntityScaffold`. Открыть: `vm.nav.open(Entity.X(...))`.
