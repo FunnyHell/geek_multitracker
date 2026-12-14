@@ -87,13 +87,18 @@ compose.desktop {
             appResourcesRootDir.set(daemonResources)
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             packageName = "yearbook-ui"
-            // CI передаёт версию из тега; MSI/RPM принимают только MAJOR.MINOR.BUILD, поэтому суффикс «-ci.N» отрезается.
-            packageVersion = providers.gradleProperty("yearbook.versionName").orNull?.substringBefore('-') ?: "1.0.0"
+            // CI передаёт версию из тега; суффикс «-ci.N» пакеты не принимают, поэтому он отрезается.
+            val release = providers.gradleProperty("yearbook.versionName").orNull?.substringBefore('-') ?: "1.0.0"
+            packageVersion = release
             description = "Yearbook - personal activity tracker and year in review" // MSI (WiX) не принимает кириллицу в описании
             modules("java.instrument", "java.management", "java.net.http", "java.sql", "jdk.unsupported")
             windows {
                 menuGroup = "Yearbook"; upgradeUuid = "5b6d1a3e-2f7c-4e0a-9a51-7d7c4d8f2b10"
                 iconFile.set(project.file("icons/yearbook.ico"))
+                // MSI знает только три числа, а обновление поверх сравнивает их: 1.0.6.1 → 1.0.601, 1.0.7 → 1.0.700.
+                msiPackageVersion = release.split('.').map { it.toInt() }.let { v ->
+                    "${v[0]}.${v[1]}.${v.getOrElse(2) { 0 } * 100 + v.getOrElse(3) { 0 }}"
+                }
             }
             linux { packageName = "yearbook-ui"; iconFile.set(project.file("icons/yearbook.png")) }
         }

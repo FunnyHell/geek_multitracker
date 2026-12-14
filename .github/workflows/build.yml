@@ -1,5 +1,5 @@
 # Сборки Yearbook: Android (APK), Windows (MSI + переносной zip), Linux (deb, rpm, tar.gz), сервер (Docker-образ).
-# На каждый push в main и в pull request — файлы сборки (artifacts); на тег vX.Y.Z — общий релиз на GitHub.
+# На каждый push в main и в pull request — файлы сборки (artifacts); на тег vX.Y.Z или vX.Y.Z.N — общий релиз на GitHub.
 # Секреты: YEARBOOK_KEYSTORE_BASE64, YEARBOOK_SIGNING_PASSWORD, YEARBOOK_SPOTIFY_CLIENT_ID, YEARBOOK_MAL_CLIENT_ID.
 name: Build
 
@@ -38,9 +38,10 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="1.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          # Номер релиза — из версии (1.2.3 → 10203): он всегда больше прежних сборок, и APK ставится поверх.
-          if [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            code=$((BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3]))
+          # Номер релиза — из версии (1.2.3 → 1020300, 1.2.3.4 → 1020304): он всегда больше прежних сборок, и APK ставится поверх.
+          # До 1.0.6 включительно было 1.2.3 → 10203, эти номера меньше любого нового.
+          if [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+            code=$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + ${BASH_REMATCH[5]:-0}))
           else code=$((100 + GITHUB_RUN_NUMBER)); fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
