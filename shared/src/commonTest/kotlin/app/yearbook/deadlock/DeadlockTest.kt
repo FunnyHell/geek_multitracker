@@ -37,9 +37,9 @@ class DeadlockTest {
 
     @Test
     fun accountIdsAndRanks() {
-        assertEquals(743387086L, Deadlock.accountId("https://steamcommunity.com/profiles/76561198703652814/"))
-        assertEquals(743387086L, Deadlock.accountId("76561198703652814"))
-        assertEquals(743387086L, Deadlock.accountId("743387086"))
+        assertEquals(12345678L, Deadlock.accountId("https://steamcommunity.com/profiles/76561197972611406/"))
+        assertEquals(12345678L, Deadlock.accountId("76561197972611406"))
+        assertEquals(12345678L, Deadlock.accountId("12345678"))
         assertNull(Deadlock.accountId("https://steamcommunity.com/id/someone"))
         assertEquals("Archon 5", Deadlock.rankName(75))
         assertEquals("Eternus 6", Deadlock.rankName(116))
@@ -56,7 +56,7 @@ class DeadlockTest {
         )!!
         assertEquals(listOf(2, 3), a.players.map { it.team }, "команды как в трансляции")
         assertEquals(20, a.souls[3])
-        assertEquals("https://steamcommunity.com/profiles/76561198703652814", Deadlock.profileUrl(743387086L))
+        assertEquals("https://steamcommunity.com/profiles/76561197972611406", Deadlock.profileUrl(12345678L))
         assertNull(Deadlock.rankImage(0))
     }
 }

@@ -33,7 +33,7 @@ class DeadlockLogTest {
 
     @Test
     fun parsesLiveRow() {
-        val p = DeadlockLive.parseRow("""{"tick":6156,"entity_index":4,"steam":76561198077094475,"name":"Naplace","team":2,"hero":3,"nw":1500,"k":1,"d":0,"a":2,"lvl":3}""")!!
-        assertEquals(116828747L, p.accountId); assertEquals(2, p.team); assertEquals(1500, p.netWorth); assertEquals(4, p.slot)
+        val p = DeadlockLive.parseRow("""{"tick":6156,"entity_index":4,"steam":76561198000000002,"name":"Player","team":2,"hero":3,"nw":1500,"k":1,"d":0,"a":2,"lvl":3}""")!!
+        assertEquals(39734274L, p.accountId); assertEquals(2, p.team); assertEquals(1500, p.netWorth); assertEquals(4, p.slot)
     }
 }
