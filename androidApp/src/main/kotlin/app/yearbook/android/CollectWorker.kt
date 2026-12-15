@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.log.Log
 import app.yearbook.android.widget.refreshWidgets
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -36,18 +37,20 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val app = applicationContext as YearbookApplication
         val graph = app.graph
         graph.settings[LAST_RUN] = graph.clock.nowMs().toString()
-        runCatching { graph.connections.sync() } // ключи и входы с других устройств — до сбора
+        Log.i("worker", "фоновый сбор, попытка ${runAttemptCount + 1}")
+        runCatching { graph.connections.sync() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "подключения с других устройств", it) } // до сбора
         val collectors = graph.cloudCollectors() + UsageStatsCollector(applicationContext, graph.ingest, graph.sql, graph.clock::nowMs)
         val host = CollectorHost(
             collectors, graph.leases, graph.clock::nowMs, graph.authAlerts,
             onAuthProblem = { AuthProblemNotifier.show(applicationContext, it) },
         )
         for (c in collectors) {
-            runCatching { c.start(); host.runOnce(c) }
+            runCatching { c.start(); host.runOnce(c) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "${c.id}: сбор не удался", it) }
         }
-        app.sync.autoSync(maxAgeMs = 60_000, pushNow = true)
-        runCatching { NewAppsNotifier.check(applicationContext, graph) }
-        runCatching { refreshWidgets(applicationContext) }
+        runCatching { app.sync.autoSync(maxAgeMs = 60_000, pushNow = true) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "синхронизация", it) }
+        runCatching { NewAppsNotifier.check(applicationContext, graph) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "новые приложения", it) }
+        runCatching { refreshWidgets(applicationContext) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "виджеты", it) }
+        Log.i("worker", "фоновый сбор закончен")
         return Result.success()
     }
 
@@ -74,7 +77,9 @@ class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 /** Разовая отправка после закрытия приложения. Без сети ждёт её появления, сам по себе телефон не будит. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        (applicationContext as YearbookApplication).sync.autoSync(maxAgeMs = 60_000, pushNow = true)
+        Log.i("worker", "отправка неотправленного")
+        runCatching { (applicationContext as YearbookApplication).sync.autoSync(maxAgeMs = 60_000, pushNow = true) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("worker", "отправка не удалась", it) }
         return Result.success()
     }
 

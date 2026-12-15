@@ -1,5 +1,6 @@
 package app.yearbook.ui.desktop
 
+import app.yearbook.log.Log
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.yearbook.collector.steam.SteamIdParser
 
@@ -75,6 +76,19 @@ class DaemonClient(private val dataDir: File) {
     val available: Boolean get() = endpoint() != null && runCatching { call("GET", "/ping").first == 200 }.getOrDefault(false)
 
     fun call(method: String, path: String, body: ByteArray? = null, timeout: Duration = Duration.ofSeconds(10)): Pair<Int, ByteArray> {
+        // Имена ключей хранилища в журнал не пишем.
+        val shown = if (path.startsWith("/vault/")) "/vault/…" else path
+        return try {
+            send(method, path, body, timeout).also { (code, _) ->
+                if (code >= 400 && !(code == 404 && path.startsWith("/vault/"))) Log.w("daemon", "$method $shown → $code")
+            }
+        } catch (e: Exception) {
+            Log.w("daemon", "$method $shown: ${e::class.simpleName} ${e.message.orEmpty()}")
+            throw e
+        }
+    }
+
+    private fun send(method: String, path: String, body: ByteArray?, timeout: Duration): Pair<Int, ByteArray> {
         val (port, token) = endpoint() ?: return 503 to "Демон не запущен".toByteArray()
         val req = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
             .header("X-Yearbook-Token", token)
@@ -196,6 +210,29 @@ class DesktopPlatform(private val daemon: DaemonClient, scope: CoroutineScope, p
 }
 
 fun main() {
+    val dataDir = DataDir.path
+    Log.start(
+        dataDir.path, "ui",
+        "окно ${app.yearbook.BuiltInKeys.appVersion ?: "dev"}, ${System.getProperty("os.name")} ${System.getProperty("os.version")}, " +
+            "Java ${System.getProperty("java.version")}, pid ${ProcessHandle.current().pid()}" + (DataDir.isolated?.let { ", отдельная копия данных" } ?: ""),
+    )
+    Thread.setDefaultUncaughtExceptionHandler { t, e -> Log.fatal("crash", "необработанная ошибка в потоке ${t.name}", e) }
+    try {
+        run()
+    } catch (e: Throwable) {
+        // Окно не открылось: без журнала и сообщения это выглядит как «ничего не происходит».
+        Log.fatal("app", "окно не запустилось", e)
+        runCatching {
+            javax.swing.JOptionPane.showMessageDialog(
+                null, "Yearbook не запустился: ${e.message ?: e::class.simpleName}\n\nПодробности — в журнале:\n${File(dataDir, "logs")}",
+                "Yearbook", javax.swing.JOptionPane.ERROR_MESSAGE,
+            )
+        }
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun run() {
     SystemProxy.install()
     val dataDir = DataDir.path
     // PID окна: демон по нему понимает, что UI уже открыт, и не запускает второй экземпляр.
@@ -203,9 +240,14 @@ fun main() {
     File(dataDir, "ui.quit").delete()
     val daemon = DaemonClient(dataDir)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    if (!daemon.available) DaemonLauncher.start()
+    if (!daemon.available) {
+        Log.i("app", "демон не отвечает, запускаю")
+        DaemonLauncher.start()
+        Log.i("app", if (daemon.available) "демон запущен" else "демон так и не ответил: секреты и сбор недоступны")
+    } else Log.i("app", "демон уже работает")
 
     val driver = DriverFactory(dataDir).createDriver()
+    Log.i("app", "база открыта")
     val graph = AppGraph(
         driver = driver,
         clock = SystemClock,
@@ -228,12 +270,13 @@ fun main() {
     }
     val platform = DesktopPlatform(daemon, scope, updater)
     graph.connections.onChanged = platform::reloadCollectors
+    Log.verbose(graph.settings.flag(Settings.LOG_VERBOSE))
     val vm = AppViewModel(graph, platform)
     runCatching { updater.finish() }.getOrNull()?.let { vm.toast.value = it }
 
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 820.dp))
-        fun close() { runCatching { driver.close() }; exitApplication() }
+        fun close() { Log.i("app", "окно закрывается"); runCatching { driver.close() }; exitApplication() }
         // «Выход» в трее: демон оставляет файл ui.quit — окно закрывается вместе с ним.
         androidx.compose.runtime.LaunchedEffect(Unit) {
             val signal = File(dataDir, "ui.quit")
@@ -268,6 +311,7 @@ fun main() {
             icon = appIcon,
         ) {
             window.minimumSize = java.awt.Dimension(380, 560)
+            androidx.compose.runtime.LaunchedEffect(Unit) { Log.i("app", "окно открыто") }
             MainWindow.window = window
             MainWindow.colors?.let { (bg, fg, dark) -> WindowChrome.apply(window, bg, fg, dark) }
             WindowInput(vm, window) {
@@ -304,7 +348,8 @@ object DaemonLauncher {
             // Корень дистрибутива: <app>/runtime → <app>/yearbook-daemon(.exe).
             File(File(System.getProperty("java.home")).parentFile, exeName),
         )
-        val exe = candidates.firstOrNull { it.canExecute() } ?: return
+        val exe = candidates.firstOrNull { it.canExecute() } ?: return Log.w("app", "демон не найден: ${candidates.joinToString { it.path }}")
+        Log.i("app", "запуск ${exe.path}")
         ProcessBuilder(exe.absolutePath, "--background").inheritIO().start()
         repeat(30) { if (File(DataDir.path, "daemon.lock").exists()) return; Thread.sleep(100) }
     }

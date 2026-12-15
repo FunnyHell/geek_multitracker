@@ -43,7 +43,13 @@ class IpcServer(private val daemon: Daemon, private val token: String) {
             install(createApplicationPlugin("token") {
                 onCall { call ->
                     val given = call.request.headers["X-Yearbook-Token"].orEmpty().encodeToByteArray()
-                    if (!Crypto.constantTimeEquals(given, token.encodeToByteArray())) call.respond(HttpStatusCode.Forbidden)
+                    val path = call.request.uri.substringBefore('?')
+                    if (!Crypto.constantTimeEquals(given, token.encodeToByteArray())) {
+                        app.yearbook.log.Log.w("ipc", "запрос без верного токена: $path")
+                        call.respond(HttpStatusCode.Forbidden)
+                    } else if (path != "/ping" && path != "/status" && !path.startsWith("/vault/")) {
+                        app.yearbook.log.Log.i("ipc", "${call.request.local.method.value} $path")
+                    }
                 }
             })
             routing {

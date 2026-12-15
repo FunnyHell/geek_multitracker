@@ -1,5 +1,6 @@
 package app.yearbook.account
 
+import app.yearbook.log.Log
 import app.yearbook.Settings
 import app.yearbook.auth.CredentialVault
 import app.yearbook.core.Crypto
@@ -128,7 +129,9 @@ class AccountService(
         val body = buildJsonObject {
             put("nick", nick.trim()); put("auth", Base64.encode(keys.auth)); put("keyBlob", wrap(keys.enc, relay.key))
         }
+        Log.i("account", "регистрация на ${url.substringAfter("://")}")
         val r = parseAuth(url, reach(url) { check(postJson("$url/v1/auth/register", body.toString())) })
+        Log.i("account", "регистрация прошла")
         save(url, nick.trim(), r["token"].str ?: error("нет токена"), relay)
     }
 
@@ -136,7 +139,9 @@ class AccountService(
         val url = normalize(serverUrl)
         val keys = derive(nick, password)
         val body = buildJsonObject { put("nick", nick.trim()); put("auth", Base64.encode(keys.auth)) }
+        Log.i("account", "вход на ${url.substringAfter("://")}")
         val r = parseAuth(url, reach(url) { check(postJson("$url/v1/auth/login", body.toString())) })
+        Log.i("account", "вход выполнен" + if (r["keyBlob"].str == null) ", ключа синхронизации на сервере нет" else "")
         val token = r["token"].str ?: error("нет токена")
         val blob = r["keyBlob"].str
         val key = blob?.let { unwrap(keys.enc, it) ?: error("не удалось расшифровать ключ синхронизации") }
@@ -229,6 +234,7 @@ class AccountService(
     }
 
     suspend fun logout() {
+        Log.i("account", "выход из аккаунта")
         server?.let { url -> runCatching { http.delete("$url/v1/auth/session") { token()?.let { header("Authorization", "Bearer $it") } } } }
         vault.delete(TOKEN)
         listOf(SERVER, NICK, BOUND, KEY_PREFIX + "tmdb", KEY_PREFIX + "rawg").forEach { settings[it] = null }

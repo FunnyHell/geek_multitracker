@@ -54,6 +54,9 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Автосинхронизация — `SyncCoordinator.autoSync`: демон раз в 5 минут и при открытии окна (`POST /sync/auto`); Android — при открытии,
   раз в 5 минут на экране (не в энергосбережении), после выхода при неотправленном (`SyncWorker`) и раз в час в фоне (`CollectWorker`).
 - Регулярки в общем коде: экранировать и закрывающую `\}` — на JVM одиночная `}` проходит, а на Android приложение падает (`AndroidRegexTest`).
+- Журнал работы — `log/Log.kt`: `<данные>/logs/<процесс>.log` (`ui`, `daemon`, `android`), 2 МБ и 3 старых файла, запись в фоне,
+  падение — `Log.fatal`. Значения параметров адресов и токены вычищает `Log.clean`; секреты и имена ключей хранилища не писать.
+  Подробный режим (запросы, сборы) — настройка `log.verbose`, демон перечитывает её сам. Просмотр и отправка — `LogCard` в настройках.
 - «Нужно войти заново»: `AuthRequiredException` в коллекторе → `AuthAlerts` → уведомление (трей, Android) и плашка `AuthProblemBanner`.
 - Обновление приложения: `AppUpdates` (shared) читает последний релиз GitHub, `UpdateModel`/`UpdateCard` — интерфейс, `Updater` (ПК) качает файл,
   сверяет SHA-256 и запускает `update.ps1`/`update.sh` (desktopMain/resources): замена файлов, откат при ошибке, запуск новой версии.

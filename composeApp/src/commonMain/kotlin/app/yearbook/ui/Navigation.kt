@@ -49,6 +49,7 @@ class EntityNav {
     private val forwardStack = mutableStateListOf<Entity>()
     val current: Entity? get() = stack.lastOrNull()
     fun open(e: Entity) {
+        app.yearbook.log.Log.d("ui") { "страница: ${e::class.simpleName}" }
         if (stack.lastOrNull() != e) { stack += e; forwardStack.clear() }
     }
     fun back() { if (stack.isNotEmpty()) forwardStack += stack.removeAt(stack.lastIndex) }

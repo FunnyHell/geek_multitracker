@@ -1,5 +1,7 @@
 package app.yearbook.sync.transport
 
+import app.yearbook.log.Log
+import app.yearbook.log.LogLevel
 import app.yearbook.AppGraph
 import app.yearbook.Settings
 import app.yearbook.sync.Announcement
@@ -81,12 +83,15 @@ class SyncCoordinator(
         if (!paired) return
         val age = graph.clock.nowMs() - attemptedAt
         if (age in 0 until maxAgeMs && !(pushNow && hasUnsent())) return
-        runCatching { syncAll() }.onFailure { if (it is CancellationException) throw it }
+        runCatching { syncAll() }.onFailure { if (it is CancellationException) throw it; Log.w("sync", "автосинхронизация не удалась", it) }
     }
 
     suspend fun syncAll(): String = mutex.withLock {
+        Log.i("sync", "синхронизация…")
         val result = runCatching { exchange() }
         currentCoroutineContext().ensureActive() // runCatching внутри обмена глотает и отмену
+        result.onSuccess { r -> r.lines().forEach { Log.add(if (it.startsWith("Ошибка")) LogLevel.WARN else LogLevel.INFO, "sync", it) } }
+            .onFailure { Log.w("sync", "синхронизация упала", it) }
         attemptedAt = graph.clock.nowMs()
         result.getOrThrow()
     }
@@ -104,7 +109,7 @@ class SyncCoordinator(
                 remember(r, host)
                 changed = true
                 "$name — синхронизировано: отправлено ${r.sent}, получено ${r.received.applied}"
-            }.getOrElse { "Ошибка: $name недоступно (${it.message})" }
+            }.getOrElse { Log.w("sync", "$name ($host:$p) недоступно", it); "Ошибка: $name недоступно (${it.message})" }
         }
         graph.relayConfig()?.let { cfg ->
             lines += runCatching {
@@ -117,13 +122,13 @@ class SyncCoordinator(
                     r.pushed == 0 && r.applied.applied == 0 -> "Всё синхронизировано, новых изменений нет"
                     else -> "Синхронизировано: отправлено с этого устройства ${r.pushed}, получено с других ${r.applied.applied}"
                 }
-            }.getOrElse { "Ошибка: сервер — ${it.message}" }
+            }.getOrElse { Log.w("sync", "сервер", it); "Ошибка: сервер — ${it.message}" }
             runCatching { graph.connections.sync() }
                 .onSuccess { r ->
                     if (r.received.isNotEmpty()) lines += "Подключено с другого устройства: " + r.received.joinToString(", ")
                     if (r.removed.isNotEmpty()) lines += "Отключено на другом устройстве: " + r.removed.joinToString(", ")
                 }
-                .onFailure { lines += "Ошибка: подключения — ${it.message}" }
+                .onFailure { Log.w("sync", "подключения", it); lines += "Ошибка: подключения — ${it.message}" }
         }
         if (changed) graph.engine.compact()
         return (if (lines.isEmpty()) "Ошибка: нет сопряжённых устройств — сначала сопрягите их по ссылке" else lines.joinToString("\n")).also { lastMessage = it }

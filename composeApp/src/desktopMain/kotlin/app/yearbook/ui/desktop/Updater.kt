@@ -1,5 +1,6 @@
 package app.yearbook.ui.desktop
 
+import app.yearbook.log.Log
 import app.yearbook.update.AppRelease
 import app.yearbook.update.AppUpdates
 import app.yearbook.update.ReleaseAsset
@@ -65,9 +66,15 @@ class Updater(private val updates: AppUpdates, private val quitApp: () -> Unit) 
         val kind = checkNotNull(kind)
         val asset = checkNotNull(asset(release)) { "Для этой системы нет файла обновления" }
         result.delete()
-        val file = download(asset, progress)
+        Log.i("update", "обновление до ${release.version}: ${asset.name}, установка — $kind")
+        val file = try {
+            download(asset, progress).also { Log.i("update", "скачано и проверено (SHA-256): ${it.length()} байт") }
+        } catch (e: Exception) {
+            Log.e("update", "не удалось скачать", e); throw e
+        }
         if (kind == Kind.FOLDER) unpack(file, dir)
         startScript(kind, dir, file)
+        Log.i("update", "скрипт замены запущен, приложение закрывается")
         quitApp()
     }
 
@@ -130,6 +137,10 @@ class Updater(private val updates: AppUpdates, private val quitApp: () -> Unit) 
      */
     fun finish(): String? {
         val text = result.takeIf { it.isFile }?.readText()?.trim() ?: return null
+        // Вывод скрипта замены — в журнал: после удачи папка загрузок удаляется вместе с ним.
+        val script = File(downloads, "update.log").takeIf { it.isFile }?.readText()?.trim()?.takeLast(4000)
+        if (text == "ok") Log.i("update", "обновление завершено: ${updates.current}")
+        else Log.w("update", "обновление не удалось: $text" + (script?.let { "\n$it" } ?: ""))
         result.delete()
         root?.let { work.deleteRecursively() }
         if (text == "ok") downloads.deleteRecursively()

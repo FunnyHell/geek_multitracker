@@ -1,5 +1,6 @@
 package app.yearbook.daemon
 
+import app.yearbook.log.Log
 import app.yearbook.AppGraph
 import app.yearbook.DeviceProfile
 import app.yearbook.Settings
@@ -43,14 +44,22 @@ fun isolatedDataDir(): String? = platform.posix.getenv("YEARBOOK_DATA_DIR")?.toK
  * Фоновый сервис-коллектор. Живёт в трее, держит БД, коллекторы, синхронизацию и локальный API для UI.
  * Аргументы: `--background` — не открывать окно при старте (автозапуск с ОС).
  */
+@OptIn(kotlin.experimental.ExperimentalNativeApi::class)
 fun main(args: Array<String>) {
     val host = createNativeHost()
     val lockPath = "${host.dataDir}/daemon.lock"
     val background = "--background" in args
+    Log.start(
+        host.dataDir, "daemon",
+        "демон ${app.yearbook.BuiltInKeys.appVersion ?: "dev"}, ${host.osName()}, pid ${host.currentPid()}" +
+            (if (background) ", без окна" else "") + (isolatedDataDir()?.let { ", отдельная копия данных" } ?: ""),
+    )
+    setUnhandledExceptionHook { Log.fatal("crash", "необработанная ошибка, демон завершается", it) }
 
     // Единственный экземпляр: если демон уже работает — просто открыть окно.
     host.readFile(lockPath)?.trim()?.split(' ')?.firstOrNull()?.toLongOrNull()?.let { pid ->
         if (pid != host.currentPid() && host.isProcessAlive(pid)) {
+            Log.i("app", "демон уже запущен (pid $pid), этот экземпляр выходит")
             if (!background) host.launchUi()
             return
         }
@@ -63,18 +72,23 @@ fun main(args: Array<String>) {
         profile = DeviceProfile(host.deviceName(), host.osName(), "desktop", DeviceRegistry.PRIORITY_DESKTOP),
         oauthRedirect = { "http://127.0.0.1:${OAuthLoopback.PORT}/callback/$it" },
     )
+    Log.verbose(graph.settings.flag(Settings.LOG_VERBOSE))
+    Log.i("app", "база открыта, устройство ${graph.deviceName}")
     val daemon = Daemon(graph, host)
     val token = SecureRandom.nextBytes(24).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     val port = runBlocking { daemon.start(token) }
     host.writeFile(lockPath, "${host.currentPid()} $port $token", private = true)
+    Log.i("app", "локальный API на порту $port")
     host.deleteFile("${host.dataDir}/ui.quit")
     daemon.applyAutostart()
     if (!background) host.launchUi()
 
     host.runTray(daemon::trayState, daemon::onTrayAction)
 
+    Log.i("app", "выход из трея, остановка")
     runBlocking { daemon.stop() }
     host.deleteFile(lockPath)
+    Log.i("app", "демон остановлен")
 }
 
 class Daemon(val graph: AppGraph, val host: NativeHost) {
@@ -103,18 +117,22 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
         }
         scope.launch(Dispatchers.IO) {
             delay(30.seconds)
-            while (isActive) { runCatching { sync.autoSync(maxAgeMs = 60_000) }; delay(5.minutes) }
+            while (isActive) { runCatching { sync.autoSync(maxAgeMs = 60_000) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("sync", "автосинхронизация", it) }; delay(5.minutes) }
         }
         scope.launch(Dispatchers.IO) {
             delay(1.minutes)
-            while (isActive) { runCatching { checkNewApps() }; delay(30.minutes) }
+            while (isActive) { runCatching { checkNewApps() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("apps", "поиск новых программ", it) }; delay(30.minutes) }
         }
         scope.launch(Dispatchers.IO) {
             delay(2.minutes)
-            while (isActive) { runCatching { checkAppUpdate() }; delay(60.minutes) }
+            while (isActive) { runCatching { checkAppUpdate() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("update", "проверка обновлений", it) }; delay(60.minutes) }
         }
         scope.launch(Dispatchers.IO) {
-            while (isActive) { runCatching { graph.nowPublisher.tick() }; delay(15.seconds) }
+            while (isActive) { runCatching { graph.nowPublisher.tick() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("now", "«Сейчас» для друзей", it) }; delay(15.seconds) }
+        }
+        // Переключатель «Подробный журнал» меняет окно; демон подхватывает его сам.
+        scope.launch(Dispatchers.IO) {
+            while (isActive) { delay(20.seconds); runCatching { Log.verbose(graph.settings.flag(Settings.LOG_VERBOSE)) } }
         }
         val server = IpcServer(this, token)
         ipc = server
@@ -135,6 +153,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
             if (graph.settings.flag(Settings.COLLECT_PROCESSES, default = true)) add(processCollector)
             addAll(graph.cloudCollectors())
         }
+        Log.i("collect", "сборщики: ${collectors.joinToString { it.id }.ifEmpty { "нет" }}")
         val h = CollectorHost(
             collectors, graph.leases, graph.clock::nowMs, graph.authAlerts,
             onAuthProblem = { host.notify("Нужно войти заново: ${it.service}", "${it.reason.replaceFirstChar { c -> c.uppercase() }}. Нажмите, чтобы открыть Yearbook.") },
@@ -226,6 +245,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
             TrayAction.SYNC -> scope.launch(Dispatchers.IO) { runCatching { sync.syncAll() } }
             TrayAction.PAUSE_TOGGLE -> {
                 paused = !paused
+                Log.i("app", if (paused) "сбор приостановлен из трея" else "сбор возобновлён из трея")
                 scope.launch { restartCollectors(); host.updateTray() }
             }
             TrayAction.STOP_TIMERS -> scope.launch { graph.habits.stopAll(); host.updateTray() }
@@ -235,6 +255,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
 
     /** Полный выход: демон и окно. Окно следит за файлом ui.quit и закрывается само (штатно, с закрытием БД). */
     fun quit() {
+        Log.i("app", "выход по команде")
         host.writeFile("${host.dataDir}/ui.quit", "quit")
         host.stopTray()
     }
@@ -267,6 +288,7 @@ class Daemon(val graph: AppGraph, val host: NativeHost) {
     private suspend fun checkAppUpdate() {
         graph.updates.checkIfStale() ?: return
         val release = graph.updates.takeUnnotified() ?: return
+        Log.i("update", "уведомление о версии ${release.version}")
         host.notify("Вышла новая версия Yearbook ${release.version}", "Нажмите, чтобы открыть приложение и обновиться.")
     }
 

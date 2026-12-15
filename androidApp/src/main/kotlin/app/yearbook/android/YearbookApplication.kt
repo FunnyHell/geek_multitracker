@@ -1,5 +1,6 @@
 package app.yearbook.android
 
+import app.yearbook.log.Log
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
@@ -47,7 +48,10 @@ class YearbookApplication : Application(), WorkConfiguration.Provider {
                 leasePriority = if (isTablet()) DeviceRegistry.PRIORITY_TABLET else DeviceRegistry.PRIORITY_PHONE,
             ),
             oauthRedirect = { "yearbook://oauth/$it" },
-        ).also { it.connections.onChanged = { CollectWorker.runNow(this) } }
+        ).also {
+            it.connections.onChanged = { CollectWorker.runNow(this) }
+            Log.verbose(it.settings.flag(app.yearbook.Settings.LOG_VERBOSE))
+        }
     }
 
     val sync: SyncCoordinator by lazy { SyncCoordinator(graph, ::localIpv4) }
@@ -55,13 +59,23 @@ class YearbookApplication : Application(), WorkConfiguration.Provider {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Синхронизация с экрана: начатая доводится до конца, даже если приложение сразу свернули. */
-    fun autoSync() { scope.launch { sync.autoSync(maxAgeMs = 60_000) } }
+    fun autoSync() { scope.launch { runCatching { sync.autoSync(maxAgeMs = 60_000) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("sync", "автосинхронизация", it) } } }
 
     override val workManagerConfiguration: WorkConfiguration
         get() = WorkConfiguration.Builder().setMinimumLoggingLevel(android.util.Log.WARN).build()
 
     override fun onCreate() {
         super.onCreate()
+        Log.start(
+            filesDir.path, "android",
+            "Android ${app.yearbook.BuiltInKeys.appVersion ?: "dev"}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+        )
+        // Падение пишется в журнал, а дальше — как обычно (системное окно «Приложение остановлено»).
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            Log.fatal("crash", "необработанная ошибка в потоке ${t.name}", e)
+            previous?.uncaughtException(t, e)
+        }
         schedulePeriodicWork(this)
     }
 

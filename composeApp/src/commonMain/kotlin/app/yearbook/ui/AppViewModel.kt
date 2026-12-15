@@ -1,5 +1,6 @@
 package app.yearbook.ui
 
+import app.yearbook.log.Log
 import app.yearbook.account.ConnectionSync
 import app.yearbook.collector.AuthProblem
 import androidx.lifecycle.ViewModel
@@ -86,6 +87,8 @@ interface Platform {
     fun applyAutostart() = Unit
     /** ПК: ссылки на историю круток из файлов установленных игр; ошибка — игра есть, а ссылки нет; пусто — игр нет или платформа не умеет. */
     suspend fun findGachaUrls(): Map<app.yearbook.collector.hoyo.HoyoGame, Result<String>> = emptyMap()
+    /** Отправить текст другому приложению (Android); на ПК — скопировать. */
+    fun shareText(title: String, text: String) = copyToClipboard(text)
     /** Android: доступ к медиасессиям (YouTube). null — не нужен на этой платформе. */
     val hasMediaAccess: Boolean? get() = null
     fun requestMediaAccess() = Unit
@@ -648,7 +651,8 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
 
     /** Ник вошедшего пользователя; null — входа нет. */
     val nick = MutableStateFlow(graph.account.nick.takeIf { graph.account.loggedIn })
-    fun setAutostart(enabled: Boolean) = io { graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
+    fun setAutostart(enabled: Boolean) = io {
+        Log.i("ui", "автозапуск: $enabled"); graph.settings[Settings.AUTOSTART] = enabled.toString(); platform.applyAutostart() }
     fun saveSecret(key: String, value: String?) = io {
         if (value.isNullOrBlank()) { graph.vault.delete(key); graph.connections.forgotten(key) }
         else graph.vault.save(key, value.trim().encodeToByteArray())
@@ -977,7 +981,19 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
         }
     }
 
+    /** Действие в фоне. Ошибка не роняет приложение: она уходит в журнал. */
     private fun io(block: suspend () -> Unit) {
-        viewModelScope.launch(Dispatchers.Default) { block() }
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ui", "действие не удалось", e)
+            }
+        }
     }
+
+    /** Подробный журнал: каждый запрос и сбор. Демон на ПК подхватывает настройку сам. */
+    fun setVerboseLog(on: Boolean) = io { graph.settings[Settings.LOG_VERBOSE] = on.toString(); Log.verbose(on) }
 }

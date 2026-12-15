@@ -79,6 +79,8 @@ class Settings(private val sql: SqlPort) {
         /** Общие подключения к сервисам на всех устройствах аккаунта (по умолчанию включено). */
         const val SYNC_CONNECTIONS = "sync.connections"
         const val COLLECT_PROCESSES = "collect.processes"
+        /** Подробный журнал: каждый запрос и сбор (см. [app.yearbook.log.Log]). Своя настройка у каждого устройства. */
+        const val LOG_VERBOSE = "log.verbose"
         const val COLLECT_SPOTIFY_WINDOW = "collect.spotifyWindow"
         /** YouTube/YouTube Music по заголовкам вкладок браузера (ПК) и медиасессиям (Android). */
         const val COLLECT_YOUTUBE = "collect.youtube"

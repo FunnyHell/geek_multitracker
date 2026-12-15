@@ -166,6 +166,11 @@ class AndroidPlatform(private val activity: MainActivity) : Platform {
         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Yearbook", text))
     }
 
+    override fun shareText(title: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text)
+        activity.startActivity(Intent.createChooser(send, title))
+    }
+
     override suspend fun login(provider: String): Result<Unit> = runCatching {
         val p = when (provider) {
             "spotify" -> app.graph.spotifyProvider()

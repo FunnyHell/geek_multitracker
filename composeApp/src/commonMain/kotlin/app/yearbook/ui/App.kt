@@ -108,6 +108,7 @@ fun YearbookApp(vm: AppViewModel) {
             vm.platform.onThemeColors(bg.toArgb(), fg.toArgb(), bg.luminance() < 0.5f)
         }
         var destination by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
+        androidx.compose.runtime.LaunchedEffect(destination) { app.yearbook.log.Log.d("ui") { "раздел: ${destination.name}" } }
         val width = currentWidthClass()
         // Телефон на боку широкий, но низкий: в рейку помещаются только пять телефонных пунктов.
         val lowHeight = !vm.platform.isDesktop &&

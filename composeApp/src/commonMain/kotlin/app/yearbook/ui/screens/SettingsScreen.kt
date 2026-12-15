@@ -1,5 +1,6 @@
 package app.yearbook.ui.screens
 
+import app.yearbook.log.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -108,6 +110,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: (() -> Unit)? = null) {
         }
 
         CollectorStatusCard(vm)
+        LogCard(vm)
     }
 }
 
@@ -295,5 +298,45 @@ private fun SecretField(vm: AppViewModel, key: String, label: String) {
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.weight(1f),
         )
         TextButton(enabled = value.isNotBlank(), onClick = { vm.saveSecret(key, value); value = "" }) { Text("Сохранить") }
+    }
+}
+
+/** Журнал работы: подробный режим, последние записи и как их отправить. */
+@Composable
+private fun LogCard(vm: AppViewModel) {
+    var verbose by remember { mutableStateOf(vm.setting(Settings.LOG_VERBOSE)?.toBooleanStrictOrNull() ?: false) }
+    var shown by remember { mutableStateOf<List<String>?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val dir = Log.dir
+    SectionCard("Журнал работы") {
+        EmptyHint(
+            "Что делало приложение: запуск, сбор, синхронизация, сеть, ошибки. Если что-то не работает, отправьте журнал разработчику. " +
+                "Пароли, токены и ключи в него не попадают." + (dir?.let { " Файлы: $it" } ?: ""),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Подробный журнал", style = MaterialTheme.typography.bodyLarge)
+                EmptyHint("Каждый запрос в сеть и каждый сбор. Включайте, пока ищете проблему.")
+            }
+            Switch(verbose, { verbose = it; vm.setVerboseLog(it) })
+        }
+        if (dir != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { shown = if (shown == null) Log.tail(dir, 200) else null }) { Text(if (shown == null) "Последние записи" else "Скрыть записи") }
+            OutlinedButton(onClick = {
+                vm.platform.shareText("Журнал Yearbook", Log.tail(dir, 2000).joinToString("\n"))
+                status = if (vm.platform.isDesktop) "Журнал скопирован, вставьте его в сообщение" else null
+            }) { Text(if (vm.platform.isDesktop) "Скопировать журнал" else "Отправить журнал") }
+            if (vm.platform.isDesktop) TextButton(onClick = { vm.platform.openFolder(dir) }) { Text("Открыть папку") }
+        }
+        StatusMessage(status)
+        shown?.let { lines ->
+            SelectionContainer {
+                Text(
+                    lines.ifEmpty { listOf("Записей пока нет") }.joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+        }
     }
 }

@@ -5,11 +5,17 @@ import app.yearbook.collector.RateLimitedException
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.plugin
+import app.yearbook.log.Log
+import kotlinx.coroutines.CancellationException
+import kotlin.time.TimeSource
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodedPath
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,7 +49,27 @@ object Http {
 
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun client(): HttpClient = engineFactory?.let { HttpClient(it()) { setup() } } ?: HttpClient { setup() }
+    fun client(): HttpClient = (engineFactory?.let { HttpClient(it()) { setup() } } ?: HttpClient { setup() }).also(::logCalls)
+
+    /** Каждый запрос — в журнал: метод, хост и путь (без параметров), ответ и время. Успешные — только в подробном журнале. */
+    private fun logCalls(client: HttpClient) {
+        client.plugin(HttpSend).intercept { request ->
+            val mark = TimeSource.Monotonic.markNow()
+            val where = "${request.method.value} ${request.url.host}${request.url.encodedPath}"
+            try {
+                val call = execute(request)
+                val code = call.response.status.value
+                val ms = mark.elapsedNow().inWholeMilliseconds
+                if (code >= 400) Log.w("http", "$where → $code за $ms мс") else Log.d("http") { "$where → $code за $ms мс" }
+                call
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w("http", "$where: ${e::class.simpleName}: ${e.message} (через ${mark.elapsedNow().inWholeMilliseconds} мс)")
+                throw e
+            }
+        }
+    }
 
     private fun HttpClientConfig<*>.setup() {
         install(HttpTimeout) {

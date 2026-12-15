@@ -1,5 +1,6 @@
 package app.yearbook.update
 
+import app.yearbook.log.Log
 import app.yearbook.BuiltInKeys
 import app.yearbook.Settings
 import app.yearbook.net.Http
@@ -88,13 +89,13 @@ class AppUpdates(
         val json = http().get(feedUrl) { header("Accept", "application/vnd.github+json") }.jsonOrThrow("GitHub")
         settings[Settings.UPDATE_LATEST] = json.toString()
         settings[Settings.UPDATE_CHECKED_AT] = now().toString()
-        return available()
+        return available().also { Log.i("update", "проверка: ${it?.let { r -> "есть версия ${r.version}" } ?: "установлена последняя ($current)"}") }
     }
 
     /** Автоматическая проверка: не чаще [maxAgeMs] на устройство, ошибки сети молча ждут следующего раза. */
     suspend fun checkIfStale(maxAgeMs: Long = CHECK_EVERY_MS): AppRelease? {
         if (current == null || !auto) return null
-        if (now() - (checkedAt ?: 0) >= maxAgeMs) runCatching { check() }
+        if (now() - (checkedAt ?: 0) >= maxAgeMs) runCatching { check() }.onFailure { Log.w("update", "проверка обновлений не удалась", it) }
         return available()
     }
 

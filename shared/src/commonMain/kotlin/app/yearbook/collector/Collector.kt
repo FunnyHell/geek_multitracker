@@ -1,5 +1,6 @@
 package app.yearbook.collector
 
+import app.yearbook.log.Log
 import app.yearbook.sync.LeaseManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -85,7 +86,11 @@ class CollectorHost(
         for (c in collectors) {
             val wake = MutableStateFlow(0).also { wakeups[c.id] = it }
             jobs += scope.launch {
-                runCatching { c.start() }.onFailure { update(c.id) { s -> s.copy(lastError = it.message) } }
+                Log.i("collect", "${c.id}: запуск")
+                runCatching { c.start() }.onFailure {
+                    Log.w("collect", "${c.id}: не запустился", it)
+                    update(c.id) { s -> s.copy(lastError = it.message) }
+                }
                 var failures = 0
                 while (isActive) {
                     val pause = try {
@@ -95,13 +100,16 @@ class CollectorHost(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: RateLimitedException) {
+                        Log.i("collect", "${c.id}: лимит запросов, пауза ${e.retryAfter}")
                         update(c.id) { it.copy(lastError = e.message) }
                         e.retryAfter
                     } catch (e: AuthRequiredException) {
+                        Log.w("collect", "${c.id}: нужно войти заново — ${e.message}")
                         update(c.id) { it.copy(lastError = e.message, needsAuth = true) }
                         1.hours
                     } catch (e: Exception) {
                         failures++
+                        Log.w("collect", "${c.id}: ошибка, попытка $failures, следующая через ${backoff(failures)}", e)
                         update(c.id) { it.copy(lastError = e.message ?: e::class.simpleName) }
                         backoff(failures)
                     }
@@ -119,9 +127,11 @@ class CollectorHost(
             val scopes = c.leaseScopes()
             if (scopes.isNotEmpty() && scopes.none { leases.tryAcquire(it) }) {
                 update(c.id) { it.copy(skippedByLease = true) }
+                Log.d("collect") { "${c.id}: собирает другое устройство" }
                 return
             }
         }
+        val mark = kotlin.time.TimeSource.Monotonic.markNow()
         try {
             c.collect()
         } catch (e: AuthRequiredException) {
@@ -129,6 +139,7 @@ class CollectorHost(
             throw e
         }
         alerts?.worked(c.id)
+        Log.d("collect") { "${c.id}: собрано за ${mark.elapsedNow().inWholeMilliseconds} мс" }
         update(c.id) { it.copy(lastSuccessAt = nowMs(), lastError = null, needsAuth = false, skippedByLease = false) }
     }
 
@@ -136,7 +147,8 @@ class CollectorHost(
         jobs.forEach { it.cancel() }
         // Дождаться идущего сбора: иначе stop() коллектора меняет его состояние одновременно с collect().
         withTimeoutOrNull(5.seconds) { jobs.joinAll() }
-        collectors.forEach { runCatching { it.stop() } }
+        collectors.forEach { c -> runCatching { c.stop() }.onFailure { Log.w("collect", "${c.id}: ошибка при остановке", it) } }
+        Log.i("collect", "остановлены: ${collectors.joinToString { it.id }}")
     }
 
     private suspend fun sleepOrWake(pause: Duration, wake: MutableStateFlow<Int>) {
