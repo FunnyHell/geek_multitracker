@@ -1,5 +1,8 @@
 # Сборки Yearbook: Android (APK), Windows (MSI + переносной zip), Linux (deb, rpm, tar.gz), сервер (Docker-образ).
-# На каждый push в main и в pull request — файлы сборки (artifacts); на тег vX.Y.Z или vX.Y.Z.N — общий релиз на GitHub.
+# На каждый push в main — релиз на GitHub со следующей версией (последний тег + 1 к Z), если менялся клиент
+# (shared, composeApp, androidApp, desktopDaemon, сборка). Пропустить: «[skip release]» в сообщении последнего коммита.
+# Свой номер (новый X или Y, микропатч vX.Y.Z.N) — тегом вручную: на тег vX.Y.Z или vX.Y.Z.N релиз выходит с этой версией.
+# В pull request и ручном запуске — только файлы сборки (artifacts).
 # Секреты: YEARBOOK_KEYSTORE_BASE64, YEARBOOK_SIGNING_PASSWORD, YEARBOOK_SPOTIFY_CLIENT_ID, YEARBOOK_MAL_CLIENT_ID.
 name: Build
 
@@ -23,7 +26,62 @@ env:
   YEARBOOK_MAL_CLIENT_ID: ${{ secrets.YEARBOOK_MAL_CLIENT_ID }}
 
 jobs:
+  version:
+    # Версия сборки и выходит ли релиз. Тег, созданный самим релизом (github.token), новую сборку не запускает.
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.ver.outputs.name }}
+      code: ${{ steps.ver.outputs.code }}
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Версия
+        id: ver
+        env:
+          BEFORE: ${{ github.event.before }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          release=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            name="${GITHUB_REF_NAME#v}"; release=true
+          else
+            name="1.0.0-ci.${GITHUB_RUN_NUMBER}"
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+              client='^(shared/|composeApp/|androidApp/|desktopDaemon/|gradle/|[^/]*\.gradle\.kts$|gradle\.properties$)'
+              if [[ -n "$(git tag --points-at HEAD 'v*')" ]]; then
+                echo "Коммит уже с тегом — релиз выпустит сборка тега"
+              elif [[ "$MESSAGE" == *"[skip release]"* ]]; then
+                echo "[skip release] в сообщении коммита"
+              elif [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE" 2>/dev/null \
+                   && ! git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE "$client"; then
+                echo "Клиент не менялся — релиза нет"
+              else
+                last=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -1)
+                if [[ "${last#v}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+                  x=${BASH_REMATCH[1]}; y=${BASH_REMATCH[2]}; z=$((BASH_REMATCH[3] + 1))
+                  # Z и Y не больше 99: из них складывается номер версии Android и MSI.
+                  if (( z > 99 )); then y=$((y + 1)); z=0; fi
+                  if (( y > 99 )); then x=$((x + 1)); y=0; fi
+                  name="$x.$y.$z"; release=true
+                else
+                  echo "::warning::Тегов vX.Y.Z нет — релиз не выпускается"
+                fi
+              fi
+            fi
+          fi
+          # Номер релиза — из версии (1.2.3 → 1020300, 1.2.3.4 → 1020304): он всегда больше прежних сборок, и APK ставится поверх.
+          # До 1.0.6 включительно было 1.2.3 → 10203, эти номера меньше любого нового.
+          if [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+            code=$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + ${BASH_REMATCH[5]:-0}))
+          else code=$((100 + GITHUB_RUN_NUMBER)); fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Версия: $name ($code), релиз: $release" >> "$GITHUB_STEP_SUMMARY"
+
   android:
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -31,19 +89,6 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-
-      - name: Версия
-        id: ver
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="1.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          # Номер релиза — из версии (1.2.3 → 1020300, 1.2.3.4 → 1020304): он всегда больше прежних сборок, и APK ставится поверх.
-          # До 1.0.6 включительно было 1.2.3 → 10203, эти номера меньше любого нового.
-          if [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
-            code=$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + ${BASH_REMATCH[5]:-0}))
-          else code=$((100 + GITHUB_RUN_NUMBER)); fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
 
       - name: Подпись из секретов
         env:
@@ -63,19 +108,20 @@ jobs:
       - name: Сборка
         run: >
           ./gradlew :androidApp:assembleRelease --console=plain
-          -Pyearbook.versionCode=${{ steps.ver.outputs.code }}
-          -Pyearbook.versionName=${{ steps.ver.outputs.name }}
+          -Pyearbook.versionCode=${{ needs.version.outputs.code }}
+          -Pyearbook.versionName=${{ needs.version.outputs.name }}
 
       - name: Файлы
         run: |
           mkdir -p dist
-          cp "$(ls androidApp/build/outputs/apk/release/*.apk | head -1)" "dist/yearbook-${{ steps.ver.outputs.name }}-android.apk"
+          cp "$(ls androidApp/build/outputs/apk/release/*.apk | head -1)" "dist/yearbook-${{ needs.version.outputs.name }}-android.apk"
           rm -rf keystore local.properties
 
       - uses: actions/upload-artifact@v4
         with: { name: yearbook-android, path: dist/* }
 
   desktop:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -104,21 +150,14 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libsqlite3-dev rpm fakeroot
 
-      - name: Версия
-        id: ver
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="1.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-
       - name: Сборка
         shell: bash
-        run: ./gradlew ${{ matrix.tasks }} :composeApp:createDistributable --console=plain -Pyearbook.versionName=${{ steps.ver.outputs.name }}
+        run: ./gradlew ${{ matrix.tasks }} :composeApp:createDistributable --console=plain -Pyearbook.versionName=${{ needs.version.outputs.name }}
 
       - name: Файлы
         shell: bash
         run: |
-          base="yearbook-${{ steps.ver.outputs.name }}-${{ matrix.platform }}"
+          base="yearbook-${{ needs.version.outputs.name }}-${{ matrix.platform }}"
           out=composeApp/build/compose/out/main
           mkdir -p dist
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -202,8 +241,8 @@ jobs:
           docker compose down -v
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, desktop]
+    if: needs.version.outputs.release == 'true'
+    needs: [version, android, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -211,4 +250,6 @@ jobs:
       - name: Релиз
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Yearbook $GITHUB_REF_NAME" --generate-notes
+          TAG: v${{ needs.version.outputs.name }}
+        # Для push в main тег создаётся здесь же, на собранном коммите.
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Yearbook $TAG" --generate-notes

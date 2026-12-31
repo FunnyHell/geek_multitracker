@@ -112,7 +112,9 @@ yearbook.rawg.apiKey=...          # YEARBOOK_RAWG_API_KEY, то же
 
 ### 4. CI и релизы в своём форке
 
-`.github/workflows/build.yml` собирает всё на push в `main` и на pull request, а на тег `vX.Y.Z` выпускает релиз.
+`.github/workflows/build.yml` собирает всё на push в `main` и на pull request. Push в `main` с изменениями клиента
+выпускает релиз сам: последний тег `vX.Y.Z` + 1 к Z (пропустить — `[skip release]` в сообщении коммита);
+свою версию задаёт тег `vX.Y.Z`, поставленный вручную. Для этого в репозитории должен быть хотя бы один тег `vX.Y.Z`.
 Секреты репозитория: `YEARBOOK_KEYSTORE_BASE64` и `YEARBOOK_SIGNING_PASSWORD` (подпись APK; без них
 релизный APK останется без вашей подписи), `YEARBOOK_SPOTIFY_CLIENT_ID`, `YEARBOOK_MAL_CLIENT_ID`.
 

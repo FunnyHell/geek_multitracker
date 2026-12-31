@@ -96,7 +96,10 @@ Kotlin Multiplatform + Compose Multiplatform. Подробно: [README.md](READ
 - Демон на Windows: значок, манифест (UTF-8 для путей с русскими буквами) и VERSIONINFO вшиваются задачей `compileWinResources` (windres из тулчейна Kotlin/Native).
 - CI: `.github/workflows/build.yml` — Android APK, Windows MSI и zip, Linux deb/rpm/tar.gz, сервер (тесты, образ).
   Push в main с изменениями сервера → образ `ghcr.io/funnyhell/yearbook-server:latest`, серверы друзей подтягивают его сами.
-  Тег `vX.Y.Z` (микропатч — `vX.Y.Z.N`) → релиз на GitHub. Номера для Android и MSI выводятся из него, N и Z до 99. Релизы — только по просьбе пользователя.
+  Push в main с изменениями клиента (`shared`, `composeApp`, `androidApp`, `desktopDaemon`, сборка) сам выпускает релиз:
+  последний тег + 1 к Z (задача `version`, тег ставит задача `release`). Только сервер или документы — без релиза; пропустить —
+  `[skip release]` в сообщении последнего коммита. Свой номер (новый X/Y, микропатч `vX.Y.Z.N`) — тегом вручную.
+  Номера для Android и MSI выводятся из версии, N, Z и Y до 99. Поэтому слияние `dev` → `main` = релиз пользователям: только по просьбе.
 
 ## Правила
 
