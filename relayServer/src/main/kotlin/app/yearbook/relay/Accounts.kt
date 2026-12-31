@@ -22,6 +22,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.params.Argon2Parameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -29,6 +31,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 
 /**
  * Аккаунты: ник + пароль. Пароль на сервер не приходит — клиент выводит из него два ключа (PBKDF2 → HKDF):
@@ -40,6 +43,8 @@ class AccountStore(file: File) {
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").apply {
         createStatement().use {
             it.execute("PRAGMA journal_mode = WAL")
+            // В тот же файл пишет SocialStore своим соединением: без ожидания одновременная запись падала бы с SQLITE_BUSY.
+            it.execute("PRAGMA busy_timeout = 5000")
             it.execute(
                 """CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT NOT NULL UNIQUE COLLATE NOCASE,
                    auth_hash BLOB NOT NULL, auth_salt BLOB NOT NULL, key_blob TEXT, created_at INTEGER NOT NULL)""",
@@ -57,7 +62,18 @@ class AccountStore(file: File) {
         }
     }
 
+    /**
+     * Argon2id — это 32 МБ и сотня миллисекунд на попытку. Считается вне блокировки хранилища (иначе поток входов
+     * останавливал бы все запросы с токеном), но не больше [ARGON_PARALLEL] сразу: память под наплыв не растёт.
+     */
+    private val argonSlots = Semaphore(ARGON_PARALLEL, true)
+
     private fun argon(secret: ByteArray, salt: ByteArray): ByteArray {
+        argonSlots.acquire()
+        try { return argonUnlimited(secret, salt) } finally { argonSlots.release() }
+    }
+
+    private fun argonUnlimited(secret: ByteArray, salt: ByteArray): ByteArray {
         val gen = Argon2BytesGenerator()
         gen.init(
             Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withSalt(salt).withMemoryAsKB(32 * 1024)
@@ -78,27 +94,36 @@ class AccountStore(file: File) {
     }
 
     @Synchronized
+    private fun nickTaken(nick: String): Boolean =
+        conn.prepareStatement("SELECT 1 FROM account WHERE nick = ?").use { it.setString(1, nick); it.executeQuery().use { r -> r.next() } }
+
+    /** Токен нового аккаунта, либо null, если ник занят. Хэш считается до блокировки. */
     fun register(nick: String, auth: ByteArray, keyBlob: String?): String? {
-        val exists = conn.prepareStatement("SELECT 1 FROM account WHERE nick = ?").use { it.setString(1, nick); it.executeQuery().use { r -> r.next() } }
-        if (exists) return null
+        if (nickTaken(nick)) return null
         val salt = ByteArray(16).also(random::nextBytes)
-        conn.prepareStatement("INSERT INTO account(nick, auth_hash, auth_salt, key_blob, created_at) VALUES (?, ?, ?, ?, ?)").use {
-            it.setString(1, nick); it.setBytes(2, argon(auth, salt)); it.setBytes(3, salt); it.setString(4, keyBlob)
-            it.setLong(5, System.currentTimeMillis()); it.executeUpdate()
+        val hash = argon(auth, salt)
+        return synchronized(this) {
+            // Ник могли занять, пока считался хэш.
+            if (nickTaken(nick)) return null
+            conn.prepareStatement("INSERT INTO account(nick, auth_hash, auth_salt, key_blob, created_at) VALUES (?, ?, ?, ?, ?)").use {
+                it.setString(1, nick); it.setBytes(2, hash); it.setBytes(3, salt); it.setString(4, keyBlob)
+                it.setLong(5, System.currentTimeMillis()); it.executeUpdate()
+            }
+            val id = conn.createStatement().use { s -> s.executeQuery("SELECT last_insert_rowid()").use { it.next(); it.getLong(1) } }
+            newToken(id)
         }
-        val id = conn.createStatement().use { s -> s.executeQuery("SELECT last_insert_rowid()").use { it.next(); it.getLong(1) } }
-        return newToken(id)
     }
 
     /** Токен и зашифрованный ключ синхронизации, либо null при неверных данных. */
-    @Synchronized
     fun login(nick: String, auth: ByteArray): Pair<String, String?>? {
-        val row = conn.prepareStatement("SELECT id, auth_hash, auth_salt, key_blob FROM account WHERE nick = ?").use {
-            it.setString(1, nick)
-            it.executeQuery().use { r -> if (r.next()) listOf(r.getLong(1), r.getBytes(2), r.getBytes(3), r.getString(4)) else null }
+        val row = synchronized(this) {
+            conn.prepareStatement("SELECT id, auth_hash, auth_salt, key_blob FROM account WHERE nick = ?").use {
+                it.setString(1, nick)
+                it.executeQuery().use { r -> if (r.next()) listOf(r.getLong(1), r.getBytes(2), r.getBytes(3), r.getString(4)) else null }
+            }
         } ?: run { argon(auth, ByteArray(16)); return null } // одинаковое время ответа для несуществующего ника
         val ok = MessageDigest.isEqual(row[1] as ByteArray, argon(auth, row[2] as ByteArray))
-        return if (ok) newToken(row[0] as Long) to row[3] as String? else null
+        return if (ok) synchronized(this) { newToken(row[0] as Long) } to row[3] as String? else null
     }
 
     @Synchronized
@@ -178,18 +203,37 @@ class AccountStore(file: File) {
         }
 }
 
-/** Ограничение попыток входа: не больше 10 неудач на ник за 15 минут. */
-private object LoginLimiter {
+/** Одновременных расчётов Argon2id на сервере. */
+private const val ARGON_PARALLEL = 2
+
+/**
+ * Ограничение попыток входа: не больше 10 неудач на ник за 15 минут. Перебор по разным никам оставлял бы
+ * в памяти запись на каждый, поэтому устаревшие записи вычищаются, а число ников ограничено.
+ */
+internal object LoginLimiter {
+    private const val WINDOW_MS = 15 * 60_000L
+    private const val MAX_FAILS = 10
+    private const val MAX_NICKS = 10_000
     private val fails = ConcurrentHashMap<String, MutableList<Long>>()
-    fun blocked(nick: String): Boolean {
-        val now = System.currentTimeMillis()
+
+    fun blocked(nick: String, now: Long = System.currentTimeMillis()): Boolean {
         val l = fails[nick.lowercase()] ?: return false
-        synchronized(l) { l.removeAll { now - it > 15 * 60_000 }; return l.size >= 10 }
+        synchronized(l) { l.removeAll { now - it > WINDOW_MS }; return l.size >= MAX_FAILS }
     }
-    fun fail(nick: String) {
+
+    fun fail(nick: String, now: Long = System.currentTimeMillis()) {
+        if (fails.size >= MAX_NICKS) sweep(now)
         val l = fails.getOrPut(nick.lowercase()) { mutableListOf() }
-        synchronized(l) { l += System.currentTimeMillis() }
+        synchronized(l) { l += now }
     }
+
+    private fun sweep(now: Long) {
+        fails.entries.removeIf { (_, l) -> synchronized(l) { l.removeAll { now - it > WINDOW_MS }; l.isEmpty() } }
+        // Всё ещё переполнено свежими неудачами — забываем часть: память важнее точности счётчика под атакой.
+        if (fails.size >= MAX_NICKS) fails.keys.take(fails.size - MAX_NICKS / 2).forEach { fails.remove(it) }
+    }
+
+    internal val size: Int get() = fails.size
 }
 
 private val NICK = Regex("^[\\p{L}\\p{N}_.-]{2,32}$")
@@ -217,7 +261,7 @@ fun Route.accounts(store: AccountStore, allowRegistration: Boolean) {
         val nick = b.s("nick")?.trim().orEmpty()
         val auth = b.s("auth")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
         if (!NICK.matches(nick) || auth == null || auth.size != 32) return@post call.respond(HttpStatusCode.BadRequest, "Ник: 2–32 символа")
-        val token = store.register(nick, auth, b.s("keyBlob")) ?: return@post call.respond(HttpStatusCode.Conflict, "Ник занят")
+        val token = withContext(Dispatchers.IO) { store.register(nick, auth, b.s("keyBlob")) } ?: return@post call.respond(HttpStatusCode.Conflict, "Ник занят")
         call.ok(buildJsonObject { put("token", token) })
     }
     post("/v1/auth/login") {
@@ -225,7 +269,8 @@ fun Route.accounts(store: AccountStore, allowRegistration: Boolean) {
         val nick = b.s("nick")?.trim().orEmpty()
         if (LoginLimiter.blocked(nick)) return@post call.respond(HttpStatusCode.TooManyRequests, "Слишком много попыток, подождите 15 минут")
         val auth = b.s("auth")?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() } ?: return@post call.respond(HttpStatusCode.BadRequest)
-        val r = store.login(nick, auth) ?: run { LoginLimiter.fail(nick); return@post call.respond(HttpStatusCode.Unauthorized, "Неверный ник или пароль") }
+        // Argon2 блокирует поток: считаем его в пуле ввода-вывода, а не в потоках обработки запросов.
+        val r = withContext(Dispatchers.IO) { store.login(nick, auth) } ?: run { LoginLimiter.fail(nick); return@post call.respond(HttpStatusCode.Unauthorized, "Неверный ник или пароль") }
         call.ok(buildJsonObject { put("token", r.first); r.second?.let { put("keyBlob", it) } })
     }
     delete("/v1/auth/session") {

@@ -104,8 +104,10 @@ relayServer/build/install/relayServer/bin/relayServer
 
 - `RELAY_PORT`: порт, по умолчанию 8090.
 - `RELAY_DATA`: папка с `relay.db` и `accounts.db`.
-- `RELAY_RETENTION_DAYS` (120): сколько хранить журнал изменений.
-- `RELAY_MAX_BLOB_MB` (8).
+- `RELAY_RETENTION_DAYS` (120): сколько хранить журнал изменений. Старое удаляется при запуске и дальше раз в сутки.
+- `RELAY_MAX_BLOB_MB` (8): самый большой блок данных синхронизации.
+- `RELAY_MAX_SPACE_MB` (1024) и `RELAY_MAX_TOTAL_MB` (10240): место под данные синхронизации на одно пространство и на весь сервер.
+  Писать в пространство может любой, кто знает его id, поэтому место ограничено: сверх квоты сервер отвечает 507, а диск не заполняется.
 - `RELAY_REGISTRATION`: `open` (по умолчанию) или `closed`. Когда все друзья зарегистрировались, закройте регистрацию.
 - `TMDB_API_KEY`, `RAWG_API_KEY`, `SPOTIFY_CLIENT_ID`, `MAL_CLIENT_ID`: необязательные общие ключи, их получат вошедшие пользователи.
   Для Spotify и MAL в панели разработчика добавьте Redirect URI `http://127.0.0.1:43123/callback/spotify` и `.../callback/mal`;

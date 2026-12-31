@@ -4,7 +4,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.receive
+import io.ktor.server.request.contentLength
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.readRemaining
+import kotlinx.io.readByteArray
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
@@ -22,15 +25,26 @@ import java.sql.DriverManager
  * ChaCha20-Poly1305. Ставится за обратный прокси с TLS (Caddy/nginx).
  *
  * Переменные окружения: RELAY_PORT (8090), RELAY_DATA (./relay-data), RELAY_RETENTION_DAYS (120),
- * RELAY_MAX_BLOB_MB (8), RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
+ * RELAY_MAX_BLOB_MB (8), RELAY_MAX_SPACE_MB (1024), RELAY_MAX_TOTAL_MB (10240),
+ * RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
  * (раздаются вошедшим пользователям вместо ключей, вшитых в приложение).
  * Друзья и открытые профили — в [SocialStore] (accounts.db).
  */
 fun main() {
     val port = System.getenv("RELAY_PORT")?.toInt() ?: 8090
     val dataDir = File(System.getenv("RELAY_DATA") ?: "relay-data").apply { mkdirs() }
-    val store = BlobStore(File(dataDir, "relay.db"))
-    store.prune(retentionDays = System.getenv("RELAY_RETENTION_DAYS")?.toInt() ?: 120)
+    val mb = 1024L * 1024
+    val store = BlobStore(
+        File(dataDir, "relay.db"),
+        maxSpaceBytes = (System.getenv("RELAY_MAX_SPACE_MB")?.toLong() ?: 1024) * mb,
+        maxTotalBytes = (System.getenv("RELAY_MAX_TOTAL_MB")?.toLong() ?: 10_240) * mb,
+    )
+    val retentionDays = System.getenv("RELAY_RETENTION_DAYS")?.toInt() ?: 120
+    store.prune(retentionDays)
+    // Сервер живёт месяцами без перезапуска: чистка только при старте копила бы старое без конца.
+    kotlin.concurrent.fixedRateTimer("relay-prune", daemon = true, initialDelay = PRUNE_EVERY_MS, period = PRUNE_EVERY_MS) {
+        runCatching { store.prune(retentionDays) }.onFailure { println("Чистка старых блобов не удалась: ${it.message}") }
+    }
     val maxBlob = (System.getenv("RELAY_MAX_BLOB_MB")?.toInt() ?: 8) * 1024 * 1024
     val accounts = AccountStore(File(dataDir, "accounts.db"))
     val social = SocialStore(File(dataDir, "accounts.db"))
@@ -41,6 +55,14 @@ fun main() {
 
 private val SPACE = Regex("^[0-9a-f]{32}$")
 
+private const val PRUNE_EVERY_MS = 24 * 3_600_000L
+
+/**
+ * Сколько байт блобов отдаётся за один GET. Клиент дочитывает следующими запросами, пока не получит пустую страницу,
+ * поэтому граница только защищает память сервера: 200 блобов по 8 МБ — это 1,6 ГБ в одном ответе.
+ */
+const val MAX_PAGE_BYTES = 16 * 1024 * 1024
+
 fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = null, registration: Boolean = true, social: SocialStore? = null, board: NowBoard = NowBoard()) {
     routing {
         accounts?.let { accounts(it, registration) }
@@ -48,16 +70,22 @@ fun Application.relay(store: BlobStore, maxBlob: Int, accounts: AccountStore? = 
         post("/v1/spaces/{space}/blobs") {
             val space = call.parameters["space"].orEmpty()
             if (!SPACE.matches(space)) return@post call.respond(HttpStatusCode.BadRequest)
-            val body = call.receive<ByteArray>()
-            if (body.isEmpty() || body.size > maxBlob) return@post call.respond(HttpStatusCode.PayloadTooLarge)
-            call.respondText(store.append(space, body).toString())
+            // Размер проверяется до чтения: тело в гигабайт не должно целиком оказаться в памяти.
+            if ((call.request.contentLength() ?: 0) > maxBlob) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            val body = call.receiveChannel().readRemaining(maxBlob + 1L).readByteArray()
+            if (body.size > maxBlob) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            if (body.isEmpty()) return@post call.respond(HttpStatusCode.BadRequest)
+            when (val id = store.append(space, body)) {
+                null -> call.respond(HttpStatusCode.InsufficientStorage, "Место на сервере для этих данных закончилось")
+                else -> call.respondText(id.toString())
+            }
         }
         get("/v1/spaces/{space}/blobs") {
             val space = call.parameters["space"].orEmpty()
             if (!SPACE.matches(space)) return@get call.respond(HttpStatusCode.BadRequest)
             val after = call.request.queryParameters["after"]?.toLongOrNull() ?: 0L
             val limit = (call.request.queryParameters["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 200)
-            call.respondBytes(encode(store.read(space, after, limit)))
+            call.respondBytes(encode(store.read(space, after, limit, MAX_PAGE_BYTES)))
         }
         get("/health") { call.respondText("ok") }
     }
@@ -75,7 +103,11 @@ private fun encode(items: List<Pair<Long, ByteArray>>): ByteArray {
     return out.toByteArray()
 }
 
-class BlobStore(file: File) {
+/**
+ * Хранилище блобов. Писать может любой, кто знает id пространства (его выводят из ключа синхронизации, вход не нужен),
+ * поэтому место ограничено: [maxSpaceBytes] на пространство и [maxTotalBytes] на весь сервер. Сверх — отказ, а не полный диск.
+ */
+class BlobStore(file: File, private val maxSpaceBytes: Long = Long.MAX_VALUE, private val maxTotalBytes: Long = Long.MAX_VALUE) {
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").apply {
         createStatement().use {
             it.execute("PRAGMA journal_mode = WAL")
@@ -87,19 +119,51 @@ class BlobStore(file: File) {
         }
     }
 
+    /** Занято по пространствам; считается при открытии и после чистки, дальше ведётся в памяти. */
+    private val usage = HashMap<String, Long>()
+    private var total = 0L
+
+    init { recount() }
+
+    private fun recount() {
+        usage.clear()
+        conn.createStatement().use { st ->
+            st.executeQuery("SELECT space, SUM(length(data)) FROM blob GROUP BY space").use { rs -> while (rs.next()) usage[rs.getString(1)] = rs.getLong(2) }
+        }
+        total = usage.values.sum()
+    }
+
+    /** id блоба, либо null, если пространству или серверу не хватает места. */
     @Synchronized
-    fun append(space: String, data: ByteArray): Long =
-        conn.prepareStatement("INSERT INTO blob(space, created_at, data) VALUES (?, ?, ?)").use { st ->
+    fun append(space: String, data: ByteArray): Long? {
+        val used = usage[space] ?: 0L
+        if (used + data.size > maxSpaceBytes || total + data.size > maxTotalBytes) return null
+        val id = conn.prepareStatement("INSERT INTO blob(space, created_at, data) VALUES (?, ?, ?)").use { st ->
             st.setString(1, space); st.setLong(2, System.currentTimeMillis()); st.setBytes(3, data)
             st.executeUpdate()
             conn.createStatement().use { s -> s.executeQuery("SELECT last_insert_rowid()").use { it.next(); it.getLong(1) } }
         }
+        usage[space] = used + data.size
+        total += data.size
+        return id
+    }
 
+    /** До [limit] блобов после [after], но не больше [maxBytes] в сумме (первый отдаётся всегда). */
     @Synchronized
-    fun read(space: String, after: Long, limit: Int): List<Pair<Long, ByteArray>> =
+    fun read(space: String, after: Long, limit: Int, maxBytes: Int = Int.MAX_VALUE): List<Pair<Long, ByteArray>> =
         conn.prepareStatement("SELECT id, data FROM blob WHERE space = ? AND id > ? ORDER BY id LIMIT ?").use { st ->
             st.setString(1, space); st.setLong(2, after); st.setInt(3, limit)
-            st.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getLong(1) to rs.getBytes(2)) } }
+            st.executeQuery().use { rs ->
+                buildList {
+                    var bytes = 0L
+                    while (rs.next()) {
+                        val data = rs.getBytes(2)
+                        if (isNotEmpty() && bytes + data.size > maxBytes) break
+                        add(rs.getLong(1) to data)
+                        bytes += data.size
+                    }
+                }
+            }
         }
 
     /**
@@ -112,5 +176,6 @@ class BlobStore(file: File) {
             it.setLong(1, System.currentTimeMillis() - retentionDays * 86_400_000L)
             it.executeUpdate()
         }
+        recount()
     }
 }
