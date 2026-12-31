@@ -14,7 +14,6 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
-import platform.posix.chmod
 import platform.posix.getenv
 import platform.posix.gethostname
 import platform.posix.getpid
@@ -45,7 +44,7 @@ class LinuxHost : NativeHost {
     override val processProbe: ProcessProbe = LinuxProcessProbe(home)
 
     override fun vault(): CredentialVault =
-        FileVault("$dataDir/vault", { it }, { it }, afterWrite = { chmod(it, "600".toUInt(8).convert()) })
+        FileVault("$dataDir/vault", { it }, { it }, write = ::writePrivate)
 
     override fun openUrl(url: String) { system("xdg-open ${shQuote(url)} >/dev/null 2>&1 &") }
 
@@ -93,8 +92,7 @@ class LinuxHost : NativeHost {
     override fun currentPid(): Long = getpid().toLong()
     override fun readFile(path: String) = Files.read(path)
     override fun writeFile(path: String, text: String, private: Boolean) {
-        Files.write(path, text)
-        if (private) chmod(path, "600".toUInt(8).convert())
+        if (private) writePrivate(path, text.encodeToByteArray()) else Files.write(path, text)
     }
     override fun deleteFile(path: String) = Files.delete(path)
 

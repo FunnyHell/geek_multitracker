@@ -37,6 +37,8 @@ object Files {
         SystemFileSystem.sink(Path(path)).buffered().use { it.write(bytes) }
     }
 
+    fun createDirs(path: String) = SystemFileSystem.createDirectories(Path(path))
+
     fun delete(path: String) = runCatching { SystemFileSystem.delete(Path(path), mustExist = false) }.let { }
 
     fun exists(path: String) = SystemFileSystem.exists(Path(path))
@@ -67,16 +69,15 @@ class FileVault(
     private val dir: String,
     private val protect: (ByteArray) -> ByteArray,
     private val unprotect: (ByteArray) -> ByteArray?,
-    private val afterWrite: (String) -> Unit = {},
+    /** Запись файла с секретом; на Linux — сразу с правами 0600 ([writePrivate]). */
+    private val write: (String, ByteArray) -> Unit = Files::writeBytes,
 ) : CredentialVault {
     private fun file(key: String) = "$dir/${Hashing.sha1(key.encodeToByteArray()).toHex()}"
 
     override fun load(key: String): ByteArray? = Files.readBytes(file(key))?.let(unprotect)
 
     override fun save(key: String, value: ByteArray) {
-        val f = file(key)
-        Files.writeBytes(f, protect(value))
-        afterWrite(f)
+        write(file(key), protect(value))
     }
 
     override fun delete(key: String) = Files.delete(file(key))
