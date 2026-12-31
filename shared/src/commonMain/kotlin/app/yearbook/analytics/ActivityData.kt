@@ -207,6 +207,42 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
         return ActivityData(period, games, habits, apps, plays, trackArtists, artistGenres, gameGenres, mal, malGenres, steamDaily, watches, videos)
     }
 
+    /**
+     * Игры за всё время: большее из Steam playtime_forever (знает время до установки Yearbook) и своих сессий.
+     * Сессии одной игры из процесс-детектора, Steam presence и с двух ПК пересекаются, поэтому свои считаются
+     * объединением, как и за период ([StatsCalculator]). Сумма длин удваивала время у каждой игры из Steam.
+     * [Ranked.count] — отрезки объединения: одна игра, увиденная двумя источниками, — одна сессия.
+     */
+    fun allTimeGames(): List<Ranked> {
+        val games = sql.query(
+            """
+            WITH steam AS (
+                SELECT COALESCE(g.merged_into_id, g.id) AS gid, MAX(s.playtime_forever_min) * 60000 AS ms
+                FROM steam_playtime_snapshot s JOIN game g ON g.id = s.game_id
+                WHERE s.is_deleted = 0 GROUP BY s.account_id, s.app_id
+            ), steam_by_game AS (SELECT gid, SUM(ms) AS ms FROM steam GROUP BY gid)
+            SELECT g.id, g.title, g.cover_url, COALESCE(st.ms, 0)
+            FROM game g LEFT JOIN steam_by_game st ON st.gid = g.id
+            WHERE g.is_deleted = 0 AND g.merged_into_id IS NULL AND g.is_hidden = 0
+            """.trimIndent(),
+        ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3)!!) }
+        val tracked = sql.query(
+            """
+            SELECT COALESCE(g.merged_into_id, g.id), s.started_at, COALESCE(s.ended_at, ?)
+            FROM activity_session s JOIN game g ON g.id = s.game_id
+            WHERE s.kind = 'GAME' AND s.is_deleted = 0
+            """.trimIndent(),
+            listOf(nowMs()),
+        ) { it.string(0)!! to Interval(it.long(1)!!, it.long(2)!!) }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { Intervals.union(it.value) }
+        return games.mapNotNull { g ->
+            val union = tracked[g.id].orEmpty()
+            val total = maxOf(g.valueMs, union.sumOf { it.length })
+            if (total > 0) g.copy(valueMs = total, count = union.size) else null
+        }.sortedByDescending { it.valueMs }
+    }
+
     private companion object {
         /** Тайтлы с отметками и в локальном списке, и в MAL. Два параметра: [Ids.malLocalAccount] дважды. */
         const val MAL_MIXED = "SELECT media_id FROM mal_progress_observation WHERE is_deleted = 0 AND account_id = ? " +

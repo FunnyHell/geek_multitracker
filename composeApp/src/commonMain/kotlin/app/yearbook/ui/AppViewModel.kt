@@ -288,27 +288,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     fun gamePlatforms(): Map<String, String> =
         graph.sql.query("SELECT id, platform FROM game WHERE is_deleted = 0 AND merged_into_id IS NULL") { it.string(0)!! to it.string(1)!! }.toMap()
 
-    private fun loadAllTimeGames(): List<Ranked> = graph.sql.query(
-        """
-        WITH steam AS (
-            SELECT COALESCE(g.merged_into_id, g.id) AS gid, MAX(s.playtime_forever_min) * 60000 AS ms
-            FROM steam_playtime_snapshot s JOIN game g ON g.id = s.game_id
-            WHERE s.is_deleted = 0 GROUP BY s.app_id
-        ), steam_by_game AS (SELECT gid, SUM(ms) AS ms FROM steam GROUP BY gid),
-        tracked AS (
-            SELECT COALESCE(g.merged_into_id, g.id) AS gid, SUM(COALESCE(a.ended_at, ?) - a.started_at) AS ms, COUNT(*) AS n
-            FROM activity_session a JOIN game g ON g.id = a.game_id
-            WHERE a.is_deleted = 0 GROUP BY gid
-        )
-        SELECT g.id, g.title, g.cover_url, MAX(COALESCE(st.ms, 0), COALESCE(t.ms, 0)) AS total, COALESCE(t.n, 0)
-        FROM game g
-        LEFT JOIN steam_by_game st ON st.gid = g.id
-        LEFT JOIN tracked t ON t.gid = g.id
-        WHERE g.is_deleted = 0 AND g.merged_into_id IS NULL AND g.is_hidden = 0 AND total > 0
-        ORDER BY total DESC
-        """.trimIndent(),
-        listOf(graph.clock.nowMs()),
-    ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3)!!, it.long(4)!!.toInt()) }
+    private fun loadAllTimeGames(): List<Ranked> = graph.analytics.allTimeGames()
 
     private fun loadDataStart(): Long? = graph.sql.queryOne(
         """
@@ -437,7 +417,7 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
             .mapValues { e -> e.value.sumOf { it.value } }.toList().sortedBy { it.first }
         val sources = sessions.groupBy { it.source.name }.mapValues { (_, s) -> Intervals.total(s.map { it.interval }) }
         val first = sessions.first()
-        return GameDetail(id, first.title, first.coverUrl, union.sumOf { it.length }, sessions.size, byMonth, sources)
+        return GameDetail(id, first.title, first.coverUrl, union.sumOf { it.length }, union.size, byMonth, sources)
     }
 
     // ---------- Привычки ----------

@@ -86,6 +86,36 @@ class AnalyticsTest {
     }
 
     @Test
+    fun allTimeGamesUnionSourcesInsteadOfSummingThem() {
+        val dota = Ids.gameBySteam(570)
+        val elden = Ids.gameBySteam(1245620)
+        game(dota, "Dota 2")
+        game(elden, "Elden Ring")
+        // Один и тот же вечер: процесс-детектор и Steam presence. Раньше «за всё время» показывало 4 часа вместо 2.
+        gameSession(dota, "PROCESS", at(2026, 3, 2, 18), at(2026, 3, 2, 20))
+        gameSession(dota, "STEAM_PRESENCE", at(2026, 3, 2, 18) + 60_000, at(2026, 3, 2, 20))
+        gameSession(elden, "PROCESS", at(2026, 4, 1, 18), at(2026, 4, 1, 19))
+        writer.write {
+            upsert("integration_account", mapOf("id" to "steam", "provider" to "STEAM", "external_user_id" to "1", "display_name" to "me"))
+            // Steam знает и время до Yearbook: у Elden Ring его больше, чем своих сессий.
+            for ((day, min) in listOf("2026-04-01" to 240L, "2026-04-02" to 300L)) upsert(
+                "steam_playtime_snapshot",
+                mapOf(
+                    "id" to "snap-$day", "account_id" to "steam", "app_id" to 1245620L, "game_id" to elden,
+                    "local_date" to day, "playtime_forever_min" to min, "captured_at" to 0L,
+                ),
+            )
+        }
+
+        val all = AnalyticsRepository(sql) { at(2026, 12, 31, 0) }.allTimeGames().associateBy { it.name }
+        assertEquals(2 * h, all.getValue("Dota 2").valueMs)
+        assertEquals(1, all.getValue("Dota 2").count)
+        assertEquals(5 * h, all.getValue("Elden Ring").valueMs)
+        assertEquals(1, StatsCalculator.compute(AnalyticsRepository(sql) { at(2026, 12, 31, 0) }.load(Period.year(2026, msk)))
+            .topGames.single { it.name == "Dota 2" }.count)
+    }
+
+    @Test
     fun musicDuringGameBecomesSoundtrack() {
         val gid = Ids.gameBySteam(1245620)
         game(gid, "Elden Ring")

@@ -80,9 +80,10 @@ object StatsCalculator {
         val gameUnions = data.games.groupBy { it.gameId }.mapValues { (_, s) -> Intervals.union(s.map { it.interval }) }
         val gameMeta = data.games.associateBy { it.gameId }
         gameUnions.values.flatten().forEach { add(ActivityCategory.GAMES, it) }
+        // Сессии — отрезки объединения: игра, которую одновременно видели процесс-детектор и Steam, — одна сессия, а не две.
         val topGames = gameUnions.map { (id, u) ->
             val m = gameMeta.getValue(id)
-            Ranked(id, m.title, m.coverUrl, u.sumOf { it.length }, data.games.count { it.gameId == id })
+            Ranked(id, m.title, m.coverUrl, u.sumOf { it.length }, u.size)
         }.sortedByDescending { it.valueMs }
         // Активное время (фокус + не AFK) знает только процесс-детектор; у Steam presence его нет.
         val gamesActive = data.games.sumOf { (it.activeMs ?: 0L).coerceAtLeast(0) }
