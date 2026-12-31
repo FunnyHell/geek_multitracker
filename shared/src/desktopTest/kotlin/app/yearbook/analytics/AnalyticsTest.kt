@@ -116,6 +116,37 @@ class AnalyticsTest {
     }
 
     @Test
+    fun openSessionsDoNotGrowForever() {
+        val dota = Ids.gameBySteam(570)
+        val elden = Ids.gameBySteam(1245620)
+        game(dota, "Dota 2")
+        game(elden, "Elden Ring")
+        fun open(id: String, gameId: String, start: Long) = writer.write {
+            upsert(
+                "activity_session",
+                mapOf("id" to id, "kind" to "GAME", "source" to "PROCESS", "game_id" to gameId, "started_at" to start, "utc_offset_min" to msk.toLong()),
+            )
+        }
+        val now = at(2026, 3, 10, 12)
+        // С другого устройства, которое так и не закрыло сессию: пульса здесь нет — не больше 12 часов.
+        open("foreign", dota, at(2026, 3, 1, 20))
+        // Своя, но коллектор упал час спустя: до последнего пульса плюс запас.
+        open("mine", elden, at(2026, 3, 9, 20))
+        sql.execute("INSERT INTO session_heartbeat(session_id, last_seen_at, active_ms) VALUES (?, ?, 0)", listOf("mine", at(2026, 3, 9, 21)))
+
+        val repo = AnalyticsRepository(sql) { now }
+        val all = repo.allTimeGames().associateBy { it.name }
+        assertEquals(OpenSessions.MAX_FOREIGN_MS, all.getValue("Dota 2").valueMs)
+        assertEquals(h + OpenSessions.HEARTBEAT_SLACK_MS, all.getValue("Elden Ring").valueMs)
+        val stats = StatsCalculator.compute(repo.load(Period.year(2026, msk)))
+        assertEquals(OpenSessions.MAX_FOREIGN_MS + h + OpenSessions.HEARTBEAT_SLACK_MS, stats.gamesTotalMs)
+
+        // Живой коллектор: пульс свежий — сессия идёт «до сейчас».
+        sql.execute("UPDATE session_heartbeat SET last_seen_at = ? WHERE session_id = 'mine'", listOf(now - 10_000))
+        assertEquals(now - at(2026, 3, 9, 20), repo.allTimeGames().single { it.name == "Elden Ring" }.valueMs)
+    }
+
+    @Test
     fun musicDuringGameBecomesSoundtrack() {
         val gid = Ids.gameBySteam(1245620)
         game(gid, "Elden Ring")

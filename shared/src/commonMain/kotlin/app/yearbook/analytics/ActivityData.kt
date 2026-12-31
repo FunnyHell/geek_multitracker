@@ -5,6 +5,8 @@ import app.yearbook.core.Ids
 import app.yearbook.core.Period
 import app.yearbook.domain.SessionSource
 import app.yearbook.sql.SqlPort
+import app.yearbook.analytics.OpenSessions.END
+import app.yearbook.analytics.OpenSessions.JOIN
 
 class GameSessionRow(
     val gameId: String, val title: String, val coverUrl: String?, val source: SessionSource,
@@ -40,6 +42,28 @@ class VideoRow(val source: String, val title: String, val channel: String?, val 
 
 class SteamDailyDelta(val gameId: String, val date: CivilDate, val minutes: Long)
 
+/**
+ * Конец незакрытой сессии для расчётов. Сессии коллекторов (процесс, Steam presence) закрывает только устройство,
+ * которое их открыло, и только когда снова запустится. До этого «до сейчас» росло бы без конца: упал демон во время
+ * игры, ПК неделю выключен — и на телефоне игра идёт неделю. Поэтому:
+ *  - своя сессия (пульс есть локально, `session_heartbeat` не синхронизируется) — до последнего пульса плюс запас;
+ *    пока коллектор жив, это «сейчас»;
+ *  - чужая (пульса здесь нет) — не дольше [MAX_FOREIGN_MS] от начала; закроет её само устройство, итог придёт синхронизацией;
+ *  - таймеры привычек и прочие ручные сессии — «сейчас»: их держит открытыми пользователь.
+ */
+object OpenSessions {
+    /** Пульс процесс-детектора — 15 с, Steam — 60 с; запас покрывает пропущенный опрос. */
+    const val HEARTBEAT_SLACK_MS = 3 * 60_000L
+    const val MAX_FOREIGN_MS = 12 * 3_600_000L
+
+    /** Подключение пульса к сессии `s`. */
+    const val JOIN = "LEFT JOIN session_heartbeat h ON h.session_id = s.id"
+
+    /** Выражение конца сессии `s`; один параметр — текущее время. Нужен [JOIN]. */
+    const val END = "COALESCE(s.ended_at, MIN(?, CASE WHEN s.source IN ('PROCESS', 'STEAM_PRESENCE') " +
+        "THEN COALESCE(h.last_seen_at + $HEARTBEAT_SLACK_MS, s.started_at + $MAX_FOREIGN_MS) ELSE 9223372036854775807 END))"
+}
+
 /** Срез данных за период — вход для расчёта статистики и Wrapped. */
 class ActivityData(
     val period: Period,
@@ -69,12 +93,13 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
         val games = sql.query(
             """
             SELECT COALESCE(g.merged_into_id, g.id), COALESCE(cg.title, g.title), COALESCE(cg.cover_url, g.cover_url),
-                   s.source, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min, s.active_ms
+                   s.source, s.started_at, $END, s.utc_offset_min, s.active_ms
             FROM activity_session s
             JOIN game g ON g.id = s.game_id
             LEFT JOIN game cg ON cg.id = g.merged_into_id
+            $JOIN
             WHERE s.kind = 'GAME' AND s.is_deleted = 0 AND g.is_hidden = 0
-              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+              AND s.started_at < ? AND $END > ?
             """.trimIndent(),
             args,
         ) {
@@ -86,10 +111,11 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
 
         val habits = sql.query(
             """
-            SELECT h.id, h.name, h.category, h.color_argb, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min, s.quantity
-            FROM activity_session s JOIN habit h ON h.id = s.habit_id
-            WHERE s.kind = 'HABIT' AND s.is_deleted = 0 AND h.is_deleted = 0
-              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+            SELECT hb.id, hb.name, hb.category, hb.color_argb, s.started_at, $END, s.utc_offset_min, s.quantity
+            FROM activity_session s JOIN habit hb ON hb.id = s.habit_id
+            $JOIN
+            WHERE s.kind = 'HABIT' AND s.is_deleted = 0 AND hb.is_deleted = 0
+              AND s.started_at < ? AND $END > ?
             """.trimIndent(),
             args,
         ) {
@@ -101,10 +127,11 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
 
         val apps = sql.query(
             """
-            SELECT a.id, a.label, a.category, s.started_at, COALESCE(s.ended_at, ?), s.utc_offset_min
+            SELECT a.id, a.label, a.category, s.started_at, $END, s.utc_offset_min
             FROM activity_session s JOIN tracked_app a ON a.id = s.app_id
+            $JOIN
             WHERE s.kind = 'APP' AND s.is_deleted = 0 AND a.game_id IS NULL
-              AND s.started_at < ? AND COALESCE(s.ended_at, ?) > ?
+              AND s.started_at < ? AND $END > ?
             """.trimIndent(),
             args,
         ) { AppSessionRow(it.string(0)!!, it.string(1)!!, it.string(2)!!, Interval(it.long(3)!!, it.long(4)!!, it.long(5)!!.toInt()).clip(period)) }
@@ -228,8 +255,9 @@ class AnalyticsRepository(private val sql: SqlPort, private val nowMs: () -> Lon
         ) { Ranked(it.string(0)!!, it.string(1)!!, it.string(2), it.long(3)!!) }
         val tracked = sql.query(
             """
-            SELECT COALESCE(g.merged_into_id, g.id), s.started_at, COALESCE(s.ended_at, ?)
+            SELECT COALESCE(g.merged_into_id, g.id), s.started_at, $END
             FROM activity_session s JOIN game g ON g.id = s.game_id
+            $JOIN
             WHERE s.kind = 'GAME' AND s.is_deleted = 0
             """.trimIndent(),
             listOf(nowMs()),

@@ -22,6 +22,8 @@ import app.yearbook.collector.steam.SteamIdParser
 import app.yearbook.ingest.GameKey
 import app.yearbook.analytics.ActivityData
 import app.yearbook.analytics.Intervals
+import app.yearbook.analytics.Interval
+import app.yearbook.analytics.OpenSessions
 import app.yearbook.analytics.PeriodStats
 import app.yearbook.analytics.StatsCalculator
 import app.yearbook.analytics.StoryCard
@@ -423,21 +425,28 @@ class AppViewModel(val graph: AppGraph, val platform: Platform) : ViewModel() {
     // ---------- Привычки ----------
 
     private fun loadHabits(): List<HabitItem> {
-        val weekStart = graph.clock.nowMs() - 7 * Calendar.DAY_MS
+        val now = graph.clock.nowMs()
+        val weekStart = now - 7 * Calendar.DAY_MS
+        // Сессии одной привычки бывают одновременными (таймер и процесс, два устройства): время — объединение, не сумма.
+        val week = graph.sql.query(
+            """
+            SELECT s.habit_id, MAX(s.started_at, ?), ${OpenSessions.END}
+            FROM activity_session s ${OpenSessions.JOIN}
+            WHERE s.kind = 'HABIT' AND s.is_deleted = 0 AND ${OpenSessions.END} > ?
+            """.trimIndent(),
+            listOf(weekStart, now, now, weekStart),
+        ) { it.string(0)!! to Interval(it.long(1)!!, it.long(2)!!) }
+            .groupBy({ it.first }, { it.second }).mapValues { Intervals.total(it.value) }
         return graph.sql.query(
             """
-            SELECT h.id, h.name, h.category, h.unit, h.color_argb, h.icon, h.weekly_target,
-                   COALESCE(SUM(COALESCE(s.ended_at, ?) - MAX(s.started_at, ?)), 0)
-            FROM habit h
-            LEFT JOIN activity_session s ON s.habit_id = h.id AND s.is_deleted = 0 AND COALESCE(s.ended_at, ?) > ?
-            WHERE h.is_deleted = 0 AND h.is_archived = 0
-            GROUP BY h.id ORDER BY h.sort_order, h.name
+            SELECT hb.id, hb.name, hb.category, hb.unit, hb.color_argb, hb.icon, hb.weekly_target
+            FROM habit hb WHERE hb.is_deleted = 0 AND hb.is_archived = 0 ORDER BY hb.sort_order, hb.name
             """.trimIndent(),
-            listOf(graph.clock.nowMs(), weekStart, graph.clock.nowMs(), weekStart),
         ) {
+            val id = it.string(0)!!
             HabitItem(
-                it.string(0)!!, it.string(1)!!, HabitCategory.valueOf(it.string(2)!!), HabitUnit.valueOf(it.string(3)!!),
-                it.long(4)!!, it.string(5)!!, it.long(7) ?: 0, it.double(6),
+                id, it.string(1)!!, HabitCategory.valueOf(it.string(2)!!), HabitUnit.valueOf(it.string(3)!!),
+                it.long(4)!!, it.string(5)!!, week[id] ?: 0, it.double(6),
             )
         }
     }
