@@ -79,4 +79,25 @@ class RelayLimitsTest {
         repeat(9) { LoginLimiter.fail("fresh", now = t0 + 16 * 60_000) }
         assertTrue(LoginLimiter.blocked("fresh", now = t0 + 16 * 60_000))
     }
+
+    @Test
+    fun unusedSessionsExpireAndArePruned() {
+        val dir = tempDir()
+        try {
+            var clock = 1_000_000_000L
+            val day = 86_400_000L
+            val store = AccountStore(File(dir, "accounts.db"), sessionTtlMs = 10 * day, now = { clock })
+            val active = store.register("active", ByteArray(32), null)!!
+            val idle = store.login("active", ByteArray(32))!!.first
+            clock += 8 * day
+            assertTrue(store.accountOf(active) != null, "пользовались недавно — продлевается")
+            clock += 8 * day
+            assertTrue(store.accountOf(active) != null, "срок считается от последнего обращения, а не от входа")
+            assertNull(store.accountOf(idle), "16 дней без обращений — токен не принимается")
+            assertEquals(1, store.pruneSessions())
+            assertTrue(store.accountOf(active) != null)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

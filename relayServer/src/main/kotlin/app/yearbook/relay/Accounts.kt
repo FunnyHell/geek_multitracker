@@ -38,7 +38,12 @@ import java.util.concurrent.Semaphore
  * `auth` (его сервер хэширует Argon2id и сверяет при входе) и `enc` (им клиент шифрует ключ синхронизации;
  * на сервере лежит только зашифрованный ключ). Поэтому сервер не может прочитать данные синхронизации.
  */
-class AccountStore(file: File) {
+class AccountStore(
+    file: File,
+    /** Токен, которым не пользовались дольше этого, больше не принимается и удаляется при чистке. */
+    private val sessionTtlMs: Long = SESSION_TTL_DAYS * 86_400_000L,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     private val random = SecureRandom()
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").apply {
         createStatement().use {
@@ -86,9 +91,9 @@ class AccountStore(file: File) {
 
     private fun newToken(accountId: Long): String {
         val token = ByteArray(32).also(random::nextBytes)
-        val now = System.currentTimeMillis()
+        val t = now()
         conn.prepareStatement("INSERT INTO session(token_hash, account_id, created_at, last_used_at) VALUES (?, ?, ?, ?)").use {
-            it.setBytes(1, sha(token)); it.setLong(2, accountId); it.setLong(3, now); it.setLong(4, now); it.executeUpdate()
+            it.setBytes(1, sha(token)); it.setLong(2, accountId); it.setLong(3, t); it.setLong(4, t); it.executeUpdate()
         }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(token)
     }
@@ -130,12 +135,22 @@ class AccountStore(file: File) {
     fun accountOf(token: String): Long? {
         val raw = runCatching { Base64.getUrlDecoder().decode(token) }.getOrNull() ?: return null
         val h = sha(raw)
-        val id = conn.prepareStatement("SELECT account_id FROM session WHERE token_hash = ?").use {
-            it.setBytes(1, h); it.executeQuery().use { r -> if (r.next()) r.getLong(1) else null }
+        val t = now()
+        val (id, lastUsed) = conn.prepareStatement("SELECT account_id, last_used_at FROM session WHERE token_hash = ?").use {
+            it.setBytes(1, h); it.executeQuery().use { r -> if (r.next()) r.getLong(1) to r.getLong(2) else null }
         } ?: return null
-        conn.prepareStatement("UPDATE session SET last_used_at = ? WHERE token_hash = ?").use { it.setLong(1, System.currentTimeMillis()); it.setBytes(2, h); it.executeUpdate() }
+        if (t - lastUsed > sessionTtlMs) return null
+        // Отметка нужна только для срока жизни: писать её на каждый запрос незачем.
+        if (t - lastUsed > TOUCH_EVERY_MS) {
+            conn.prepareStatement("UPDATE session SET last_used_at = ? WHERE token_hash = ?").use { it.setLong(1, t); it.setBytes(2, h); it.executeUpdate() }
+        }
         return id
     }
+
+    /** Удаляет токены, которыми не пользовались дольше срока жизни. Сколько удалено. */
+    @Synchronized
+    fun pruneSessions(): Int =
+        conn.prepareStatement("DELETE FROM session WHERE last_used_at < ?").use { it.setLong(1, now() - sessionTtlMs); it.executeUpdate() }
 
     @Synchronized
     fun logout(token: String) {
@@ -205,6 +220,11 @@ class AccountStore(file: File) {
 
 /** Одновременных расчётов Argon2id на сервере. */
 private const val ARGON_PARALLEL = 2
+
+/** Срок жизни неиспользуемого токена по умолчанию. Активное устройство обращается к серверу каждые несколько минут. */
+const val SESSION_TTL_DAYS = 90L
+
+private const val TOUCH_EVERY_MS = 3_600_000L
 
 /**
  * Ограничение попыток входа: не больше 10 неудач на ник за 15 минут. Перебор по разным никам оставлял бы

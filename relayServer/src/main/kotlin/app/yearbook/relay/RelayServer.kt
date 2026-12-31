@@ -26,7 +26,7 @@ import java.sql.DriverManager
  *
  * Переменные окружения: RELAY_PORT (8090), RELAY_DATA (./relay-data), RELAY_RETENTION_DAYS (120),
  * RELAY_MAX_BLOB_MB (8), RELAY_MAX_SPACE_MB (1024), RELAY_MAX_TOTAL_MB (10240),
- * RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
+ * RELAY_SESSION_DAYS (90, срок жизни неиспользуемого токена входа), RELAY_REGISTRATION (open|closed, по умолчанию open), TMDB_API_KEY, RAWG_API_KEY
  * (раздаются вошедшим пользователям вместо ключей, вшитых в приложение).
  * Друзья и открытые профили — в [SocialStore] (accounts.db).
  */
@@ -40,13 +40,16 @@ fun main() {
         maxTotalBytes = (System.getenv("RELAY_MAX_TOTAL_MB")?.toLong() ?: 10_240) * mb,
     )
     val retentionDays = System.getenv("RELAY_RETENTION_DAYS")?.toInt() ?: 120
-    store.prune(retentionDays)
-    // Сервер живёт месяцами без перезапуска: чистка только при старте копила бы старое без конца.
-    kotlin.concurrent.fixedRateTimer("relay-prune", daemon = true, initialDelay = PRUNE_EVERY_MS, period = PRUNE_EVERY_MS) {
-        runCatching { store.prune(retentionDays) }.onFailure { println("Чистка старых блобов не удалась: ${it.message}") }
-    }
     val maxBlob = (System.getenv("RELAY_MAX_BLOB_MB")?.toInt() ?: 8) * 1024 * 1024
-    val accounts = AccountStore(File(dataDir, "accounts.db"))
+    val sessionDays = System.getenv("RELAY_SESSION_DAYS")?.toLong() ?: SESSION_TTL_DAYS
+    val accounts = AccountStore(File(dataDir, "accounts.db"), sessionTtlMs = sessionDays * 86_400_000L)
+    fun prune() {
+        runCatching { store.prune(retentionDays) }.onFailure { println("Чистка старых блобов не удалась: ${it.message}") }
+        runCatching { accounts.pruneSessions() }.onFailure { println("Чистка старых сессий не удалась: ${it.message}") }
+    }
+    prune()
+    // Сервер живёт месяцами без перезапуска: чистка только при старте копила бы старое без конца.
+    kotlin.concurrent.fixedRateTimer("relay-prune", daemon = true, initialDelay = PRUNE_EVERY_MS, period = PRUNE_EVERY_MS) { prune() }
     val social = SocialStore(File(dataDir, "accounts.db"))
     val registration = System.getenv("RELAY_REGISTRATION") != "closed"
     println("Yearbook server: порт $port, данные ${dataDir.absolutePath}, регистрация ${if (registration) "открыта" else "закрыта"}")

@@ -107,6 +107,8 @@ class AccountService(
 
     private suspend fun check(r: HttpResponse): String {
         val body = r.bodyAsText()
+        // Пустой 401 — токен не принят (истёк или вход отменён); у неверного пароля текст свой.
+        if (r.status == HttpStatusCode.Unauthorized && body.isBlank()) error("вход на сервере больше не действует, войдите в аккаунт заново")
         if (!r.status.isSuccess()) error(body.takeIf { it.isNotBlank() && it.length < 200 && !it.trimStart().startsWith("<") } ?: "сервер ответил ${r.status.value}")
         return body
     }
