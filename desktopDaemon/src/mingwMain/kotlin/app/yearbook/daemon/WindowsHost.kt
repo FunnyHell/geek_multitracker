@@ -1,11 +1,11 @@
 package app.yearbook.daemon
 
 import app.yearbook.auth.CredentialVault
-import app.yearbook.collector.process.AcfParser
 import app.yearbook.collector.process.ProcessProbe
 import app.yearbook.collector.process.ProcessSnapshot
 import app.yearbook.collector.process.RunningProcess
 import app.yearbook.collector.process.SteamInstall
+import app.yearbook.collector.process.SteamLibraryIndex
 import app.yearbook.collector.process.WindowInfo
 import platform.windows.CRYPTPROTECT_UI_FORBIDDEN
 import platform.windows.CryptProtectData
@@ -384,8 +384,11 @@ private fun trayWndProc(hwnd: HWND?, msg: UINT, wParam: WPARAM, lParam: LPARAM):
 /** Снимок процессов и окон Win32. Путь к exe кэшируется по PID: OpenProcess на каждый процесс раз в 10 с не нужен. */
 class WinProcessProbe : ProcessProbe {
     private val pathCache = HashMap<Long, String?>()
-    private var library: Map<String, SteamInstall>? = null
-    private var libraryAt = 0u
+    private val started = kotlin.time.TimeSource.Monotonic.markNow()
+    private val steam = SteamLibraryIndex(
+        roots = { listOfNotNull(steamPath(), "C:\\Program Files (x86)\\Steam", "C:\\Program Files\\Steam") },
+        read = Files::read, list = Files::list, nowMs = { started.elapsedNow().inWholeMilliseconds },
+    )
 
     override fun snapshot(): ProcessSnapshot {
         val processes = ArrayList<RunningProcess>()
@@ -427,22 +430,14 @@ class WinProcessProbe : ProcessProbe {
         if (ok) buf.toKString() else null
     }
 
-    /** Библиотеки Steam: steamapps/libraryfolders.vdf → appmanifest_*.acf. Перечитываются раз в 10 минут. */
-    override fun steamLibrary(): Map<String, SteamInstall> {
-        val now = GetTickCount()
-        library?.takeIf { now - libraryAt < 600_000u }?.let { return it }
-        val roots = listOf("C:\\Program Files (x86)\\Steam", "C:\\Program Files\\Steam")
-        val folders = roots.flatMap { r ->
-            listOf(r) + (Files.read("$r\\steamapps\\libraryfolders.vdf")?.let(AcfParser::libraryFolders).orEmpty())
-        }.distinct()
-        val map = HashMap<String, SteamInstall>()
-        for (f in folders) for (name in Files.list("$f\\steamapps")) {
-            if (!name.startsWith("appmanifest_")) continue
-            Files.read("$f\\steamapps\\$name")?.let(AcfParser::parse)?.let { map[it.installDir.lowercase()] = it }
-        }
-        library = map
-        libraryAt = now
-        return map
+    override fun steamInstall(library: String, installDir: String): SteamInstall? = steam.find(library, installDir)
+
+    /** Куда поставлен Steam (может быть не Program Files): его пишет в реестр сам клиент Steam. */
+    private fun steamPath(): String? = memScoped {
+        val size = alloc<DWORDVar>().apply { value = 2048u }
+        val buf = allocArray<UShortVar>(1024)
+        val rc = platform.windows.RegGetValueW(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", platform.windows.RRF_RT_REG_SZ.convert(), null, buf, size.ptr)
+        if (rc == 0) buf.toKString().takeIf { it.isNotBlank() } else null
     }
 }
 

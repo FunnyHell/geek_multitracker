@@ -22,7 +22,7 @@ sealed interface Recognition {
  */
 class GameRecognizer(
     userRules: List<GameRule>,
-    private val steamLibrary: () -> Map<String, SteamInstall> = { emptyMap() },
+    private val steamInstall: (library: String, installDir: String) -> SteamInstall? = { _, _ -> null },
     presets: List<GameRule> = Presets.games,
     private val emulators: List<EmulatorPreset> = Presets.emulators,
 ) {
@@ -66,11 +66,16 @@ class GameRecognizer(
         }
 
         if (path != null && windowTitles.isNotEmpty()) {
-            val dir = Regex("(?i)/steamapps/common/([^/]+)/").find(path)?.groupValues?.get(1)
-            if (dir != null) {
-                val install = steamLibrary()[dir.lowercase()]
+            val m = Regex("(?i)^(.*)/steamapps/common/([^/]+)/").find(path)
+            if (m != null) {
+                val (library, dir) = m.destructured
+                val install = steamInstall(library, dir)
                 val title = install?.name ?: dir
-                return Recognition.Game(GameKey(title, GamePlatform.PC, steamAppId = install?.appId), null, title, setOf(p.pid))
+                // По имени папки — только если манифеста нет совсем; aliasTitle сведёт такую игру с настоящей, когда та найдётся.
+                return Recognition.Game(
+                    GameKey(title, GamePlatform.PC, steamAppId = install?.appId, aliasTitle = dir.takeIf { install != null && !it.equals(title, true) }),
+                    null, title, setOf(p.pid),
+                )
             }
         }
         return null

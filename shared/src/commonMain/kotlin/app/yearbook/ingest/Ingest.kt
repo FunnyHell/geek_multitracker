@@ -18,6 +18,11 @@ data class GameKey(
     val steamAppId: Long? = null,
     val igdbId: Long? = null,
     val coverUrl: String? = null,
+    /**
+     * Под каким ещё названием игра могла завестись раньше: имя папки Steam, когда манифест не нашёлся.
+     * Такая запись без appid сводится с этой игрой, чтобы не было дубля.
+     */
+    val aliasTitle: String? = null,
 )
 
 data class GameMetadata(
@@ -53,8 +58,20 @@ class Ingest(
         val existing = key.steamAppId?.let { findGame("steam_app_id = ?", listOf(it)) }
             ?: key.igdbId?.let { findGame("igdb_id = ?", listOf(it)) }
             ?: findGame("platform = ? AND normalized_title = ?", listOf(key.platform.name, normalized))
+        val alias = key.aliasTitle?.takeIf { key.steamAppId != null }?.let { a ->
+            sql.queryOne(
+                "SELECT id FROM game WHERE platform = ? AND normalized_title = ? AND steam_app_id IS NULL " +
+                    "AND merged_into_id IS NULL AND is_deleted = 0 AND id <> ? LIMIT 1",
+                listOf(key.platform.name, normalizeTitle(a), existing ?: ""),
+            ) { it.string(0) }
+        }
+        if (existing == null && alias != null) {
+            fillMissing(alias, key)
+            return alias
+        }
         if (existing != null) {
             if (key.steamAppId != null || key.coverUrl != null) fillMissing(existing, key)
+            if (alias != null) mergeInto(alias, existing)
             return existing
         }
         val id = when {
@@ -76,6 +93,12 @@ class Ingest(
 
     private fun findGame(where: String, args: List<Any?>): String? =
         sql.queryOne("SELECT COALESCE(merged_into_id, id) FROM game WHERE $where AND is_deleted = 0 LIMIT 1", args) { it.string(0) }
+
+    /** Дубль [from] сливается с [into]: его сессии и оценки дальше считаются за [into] (как при слиянии по IGDB). */
+    private fun mergeInto(from: String, into: String) {
+        val row = SyncWriter.readRow(sql, app.yearbook.sync.SyncSchema.table("game")!!, from) ?: return
+        writer.write { upsert("game", LinkedHashMap(row).apply { put("merged_into_id", into) }) }
+    }
 
     private fun fillMissing(id: String, key: GameKey) {
         val row = SyncWriter.readRow(sql, app.yearbook.sync.SyncSchema.table("game")!!, id) ?: return

@@ -1,11 +1,11 @@
 package app.yearbook.daemon
 
 import app.yearbook.auth.CredentialVault
-import app.yearbook.collector.process.AcfParser
 import app.yearbook.collector.process.ProcessProbe
 import app.yearbook.collector.process.ProcessSnapshot
 import app.yearbook.collector.process.RunningProcess
 import app.yearbook.collector.process.SteamInstall
+import app.yearbook.collector.process.SteamLibraryIndex
 import app.yearbook.collector.process.WindowInfo
 import app.yearbook.core.MiniJson
 import kotlinx.cinterop.ByteVar
@@ -226,8 +226,10 @@ private fun detectAdapter(): WindowAdapter {
 
 class LinuxProcessProbe(private val home: String) : ProcessProbe {
     private val adapter: WindowAdapter by lazy { detectAdapter() }
-    private var library: Map<String, SteamInstall>? = null
-    private var libraryAt = 0L
+    private val steam = SteamLibraryIndex(
+        roots = { listOf("$home/.steam/steam", "$home/.local/share/Steam", "$home/.var/app/com.valvesoftware.Steam/.local/share/Steam") },
+        read = Files::read, list = Files::list, nowMs = { time(null) * 1000L },
+    )
 
     override fun snapshot(): ProcessSnapshot {
         val processes = Files.list("/proc").mapNotNull { it.toLongOrNull() }.mapNotNull { pid -> process(pid) }
@@ -259,17 +261,5 @@ class LinuxProcessProbe(private val home: String) : ProcessProbe {
         else -> null
     }
 
-    override fun steamLibrary(): Map<String, SteamInstall> {
-        val now = time(null)
-        library?.takeIf { now - libraryAt < 600 }?.let { return it }
-        val roots = listOf("$home/.steam/steam", "$home/.local/share/Steam", "$home/.var/app/com.valvesoftware.Steam/.local/share/Steam")
-        val folders = roots.flatMap { r -> listOf(r) + (Files.read("$r/steamapps/libraryfolders.vdf")?.let(AcfParser::libraryFolders).orEmpty()) }.distinct()
-        val map = HashMap<String, SteamInstall>()
-        for (f in folders) for (name in Files.list("$f/steamapps")) {
-            if (name.startsWith("appmanifest_")) Files.read("$f/steamapps/$name")?.let(AcfParser::parse)?.let { map[it.installDir.lowercase()] = it }
-        }
-        library = map
-        libraryAt = now
-        return map
-    }
+    override fun steamInstall(library: String, installDir: String): SteamInstall? = steam.find(library, installDir)
 }

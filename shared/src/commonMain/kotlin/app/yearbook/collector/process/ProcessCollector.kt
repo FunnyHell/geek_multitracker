@@ -35,8 +35,10 @@ class ProcessCollector(
     private class Active(val sessionId: String, var lastSeen: Long, var activeMs: Long, var lastTick: Long, val isGame: Boolean = true)
 
     private val active = HashMap<String, Active>()
+    /** Найденная игра по ключу распознавания. Сбрасывается при любом изменении `game`: игру могли удалить или слить с другой. */
     private val gameIds = HashMap<String, String>()
-    private var recognizer: GameRecognizer = GameRecognizer(emptyList(), probe::steamLibrary)
+    private var gamesVersion: Long = -1
+    private var recognizer: GameRecognizer = GameRecognizer(emptyList(), probe::steamInstall)
     private var rulesVersion: Long = -1
 
     /** Приложение, выбранное пользователем на ПК (tracked_app с package_name = "exe:<имя.exe>"). */
@@ -58,6 +60,7 @@ class ProcessCollector(
     fun tick(snapshot: ProcessSnapshot) {
         reloadRulesIfChanged()
         reloadAppsIfChanged()
+        forgetGamesIfChanged()
         val now = nowMs()
         val seen = ArrayList<Seen>()
         for (g in recognizer.recognize(snapshot)) seen += Seen(g.stableKey, g.pids) {
@@ -117,6 +120,13 @@ class ProcessCollector(
 
     private class Seen(val key: String, val pids: Set<Long>, val isGame: Boolean = true, val open: () -> String)
 
+    private fun forgetGamesIfChanged() {
+        val version = sql.query("SELECT COALESCE(MAX(updated_at), 0) + COUNT(*) FROM game") { it.long(0) ?: 0L }.first()
+        if (version == gamesVersion) return
+        gamesVersion = version
+        gameIds.clear()
+    }
+
     private fun reloadAppsIfChanged() {
         val version = sql.query("SELECT COALESCE(MAX(updated_at), 0) + COUNT(*) FROM tracked_app") { it.long(0) ?: 0L }.first()
         if (version == appsVersion) return
@@ -148,6 +158,6 @@ class ProcessCollector(
                 platform = it.string(6)?.let(GamePlatform::valueOf) ?: GamePlatform.PC, isIgnore = it.long(7) == 1L,
             )
         }.filter { runCatching { it.compiledPattern; it.compiledTitle }.isSuccess }
-        recognizer = GameRecognizer(rules, probe::steamLibrary)
+        recognizer = GameRecognizer(rules, probe::steamInstall)
     }
 }

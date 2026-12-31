@@ -22,8 +22,8 @@ data class ProcessSnapshot(
 interface ProcessProbe {
     fun snapshot(): ProcessSnapshot
 
-    /** Индекс установленных Steam-игр: installdir → (appid, название). */
-    fun steamLibrary(): Map<String, SteamInstall> = emptyMap()
+    /** Игра Steam по папке библиотеки и папке игры в `steamapps/common` ([SteamLibraryIndex]); null — манифеста нет. */
+    fun steamInstall(library: String, installDir: String): SteamInstall? = null
 }
 
 data class SteamInstall(val appId: Long, val name: String, val installDir: String)

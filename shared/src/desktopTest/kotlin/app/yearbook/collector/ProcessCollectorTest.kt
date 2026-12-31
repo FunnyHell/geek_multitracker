@@ -9,10 +9,13 @@ import app.yearbook.collector.process.ProcessSnapshot
 import app.yearbook.collector.process.Recognition
 import app.yearbook.collector.process.RunningProcess
 import app.yearbook.collector.process.SteamInstall
+import app.yearbook.collector.process.SteamLibraryIndex
 import app.yearbook.collector.process.WindowInfo
 import app.yearbook.core.FixedOffsetClock
 import app.yearbook.domain.GamePlatform
+import app.yearbook.ingest.GameKey
 import app.yearbook.ingest.Ingest
+import app.yearbook.sql.queryOne
 import app.yearbook.sync.DeviceIdentity
 import app.yearbook.sync.SyncWriter
 import app.yearbook.testing.JdbcSqlPort
@@ -26,7 +29,7 @@ class ProcessCollectorTest {
     private val steam = mapOf("elden ring" to SteamInstall(1245620, "ELDEN RING", "ELDEN RING"))
 
     private fun recognize(name: String, path: String? = null, vararg titles: String) =
-        GameRecognizer(emptyList(), { steam }).recognize(RunningProcess(1, name, path), titles.toList())
+        GameRecognizer(emptyList(), { _, dir -> steam[dir.lowercase()] }).recognize(RunningProcess(1, name, path), titles.toList())
 
     @Test
     fun presetsRecognizeHoyoverseAndKuroGames() {
@@ -60,6 +63,52 @@ class ProcessCollectorTest {
         assertEquals(1245620L, g.key.steamAppId)
         assertEquals("ELDEN RING", g.label)
         assertEquals(Recognition.Ignored, recognize("steamwebhelper.exe", "C:/Steam/bin/cef/steamwebhelper.exe", "Steam"))
+    }
+
+    @Test
+    fun steamLibraryIsFoundFromGamePathAndRereadOnMiss() {
+        // Steam стоит не в Program Files: корни пустые, библиотеку выдаёт путь игры.
+        val files = HashMap<String, String>()
+        var now = 0L
+        var scans = 0
+        val index = SteamLibraryIndex(
+            roots = { listOf("C:\\Program Files (x86)\\Steam") },
+            read = { files[it] },
+            list = { dir -> scans++; files.keys.filter { it.startsWith("$dir/") }.map { it.removePrefix("$dir/") } },
+            nowMs = { now },
+        )
+        files["D:/Games/Steam/steamapps/appmanifest_1245620.acf"] = "\"appid\" \"1245620\"\n\"name\" \"ELDEN RING\"\n\"installdir\" \"ELDEN RING\""
+        assertEquals(1245620L, index.find("D:\\Games\\Steam", "elden ring")?.appId)
+
+        // Игру только что поставили: манифест появился после чтения списка.
+        files["D:/Games/Steam/steamapps/appmanifest_1086940.acf"] = "\"appid\" \"1086940\"\n\"name\" \"Baldur's Gate 3\"\n\"installdir\" \"Baldurs Gate 3\""
+        now += 10_000
+        assertNull(index.find("D:/Games/Steam", "Baldurs Gate 3"), "перечитывать не чаще раза в минуту")
+        now += 60_000
+        assertEquals("Baldur's Gate 3", index.find("D:/Games/Steam", "Baldurs Gate 3")?.name)
+        val before = scans
+        now += 1_000
+        index.find("D:/Games/Steam", "Baldurs Gate 3")
+        assertEquals(before, scans, "найденное не перечитывается")
+    }
+
+    @Test
+    fun folderNamedDuplicateIsMergedIntoSteamGame() {
+        val sql = JdbcSqlPort.withSchema()
+        val now = 0L
+        val writer = SyncWriter(sql, DeviceIdentity.load(sql) { now }) { now }
+        val ingest = Ingest(sql, writer, FixedOffsetClock(0) { now })
+        // Раньше манифест не нашёлся — игра завелась по имени папки; потом Steam presence завёл настоящую.
+        val byFolder = ingest.ensureGame(GameKey("Baldurs Gate 3"))
+        val steamGame = ingest.ensureGame(GameKey("Baldur's Gate 3", steamAppId = 1086940))
+        val found = ingest.ensureGame(GameKey("Baldur's Gate 3", steamAppId = 1086940, aliasTitle = "Baldurs Gate 3"))
+        assertEquals(steamGame, found)
+        assertEquals(steamGame, sql.queryOne("SELECT merged_into_id FROM game WHERE id = ?", listOf(byFolder)) { it.string(0) })
+
+        // Steam-игры ещё нет: запись по папке сама получает appid, новой не заводится.
+        val other = ingest.ensureGame(GameKey("Hollow Knight Silksong"))
+        assertEquals(other, ingest.ensureGame(GameKey("Hollow Knight: Silksong", steamAppId = 1030300, aliasTitle = "Hollow Knight Silksong")))
+        assertEquals(1030300L, sql.queryOne("SELECT steam_app_id FROM game WHERE id = ?", listOf(other)) { it.long(0) })
     }
 
     @Test
@@ -123,6 +172,29 @@ class ProcessCollectorTest {
         val off = ProcessSnapshot(emptyList(), emptyList(), null, null)
         collector.tick(on); now += 30_000; collector.tick(off); now += 30_000; collector.tick(on)
         assertEquals(1L, sql.query("SELECT COUNT(*) FROM activity_session") { it.long(0)!! }.first())
+    }
+
+    @Test
+    fun mergedGameIsNotReusedFromCache() {
+        val sql = JdbcSqlPort.withSchema()
+        var now = 0L
+        val writer = SyncWriter(sql, DeviceIdentity.load(sql) { now }) { now }
+        val ingest = Ingest(sql, writer, FixedOffsetClock(0) { now })
+        val collector = ProcessCollector(FakeProbe(), ingest, sql, { now })
+        val on = ProcessSnapshot(listOf(RunningProcess(1, "StarRail.exe", null)), emptyList(), null, null)
+        val off = ProcessSnapshot(emptyList(), emptyList(), null, null)
+        collector.tick(on); now += 60_000; collector.tick(off); now += 120_000; collector.tick(off)
+        val first = sql.query("SELECT game_id FROM activity_session") { it.string(0)!! }.single()
+
+        // Метаданные нашли дубль, и игру слили с другой (то же делает синхронизация с другого устройства).
+        now += 1_000
+        val target = ingest.ensureGame(GameKey("Honkai Star Rail (дубль)"))
+        val row = SyncWriter.readRow(sql, app.yearbook.sync.SyncSchema.table("game")!!, first)!!
+        writer.write { upsert("game", LinkedHashMap(row).apply { put("merged_into_id", target) }) }
+
+        now += 60_000; collector.tick(on)
+        val second = sql.query("SELECT game_id FROM activity_session ORDER BY started_at DESC LIMIT 1") { it.string(0)!! }.single()
+        assertEquals(target, second, "новая сессия идёт в игру, с которой слили, а не в старую из кэша")
     }
 
     @Test

@@ -10,7 +10,7 @@ class SynchronizedProbe(private val inner: ProcessProbe) : ProcessProbe {
     private val lock = Mutex()
 
     override fun snapshot(): ProcessSnapshot = locked { inner.snapshot() }
-    override fun steamLibrary(): Map<String, SteamInstall> = locked { inner.steamLibrary() }
+    override fun steamInstall(library: String, installDir: String): SteamInstall? = locked { inner.steamInstall(library, installDir) }
 
     private inline fun <T> locked(block: () -> T): T {
         while (!lock.tryLock()) platform.posix.usleep(1_000u)
